@@ -44,6 +44,7 @@
         @select="switchSheet"
         @add="addSheet"
         @rename="renameSheet"
+        @delete="deleteSheet"
       />
     </div>
   </n-config-provider>
@@ -60,7 +61,6 @@ import SpreadsheetGrid from '@/spreadsheet/SpreadsheetGrid.vue';
 
 const sheets = ref([{ id: 'sheet-1', name: 'Sheet1' }]);
 const activeSheetId = ref('sheet-1');
-const sheetCounter = ref(1);
 
 const gridRefs = new Map();
 const gridRefCallbacks = new Map();
@@ -200,13 +200,7 @@ function handleStatsChange(sheetId, stats) {
   sheetStats.value = { ...sheetStats.value, [sheetId]: stats };
 }
 
-function switchSheet(id) {
-  if (id === activeSheetId.value || !sheets.value.some((sheet) => sheet.id === id)) {
-    return;
-  }
-  activeGrid.value?.commitActiveEdit?.();
-  activeGrid.value?.cancelCut?.();
-  activeSheetId.value = id;
+function applyActiveSheetState(id) {
   const info = sheetInfo.value[id] ?? null;
   const history = sheetHistory.value[id];
   activeInfo.value = info;
@@ -216,6 +210,16 @@ function switchSheet(id) {
   formulaEditing.value = false;
   formulaValue.value = info?.rawInput ?? '';
   nameBoxInvalid.value = false;
+}
+
+function switchSheet(id) {
+  if (id === activeSheetId.value || !sheets.value.some((sheet) => sheet.id === id)) {
+    return;
+  }
+  activeGrid.value?.commitActiveEdit?.();
+  activeGrid.value?.cancelCut?.();
+  activeSheetId.value = id;
+  applyActiveSheetState(id);
   nextTick(() => {
     activeGrid.value?.refreshActiveState?.();
     activeGrid.value?.focusGrid?.();
@@ -223,14 +227,53 @@ function switchSheet(id) {
 }
 
 function addSheet() {
-  let next = sheetCounter.value + 1;
+  let next = 1;
   while (sheets.value.some((sheet) => sheet.name.toLowerCase() === `sheet${next}`.toLowerCase())) {
     next += 1;
   }
-  sheetCounter.value = next;
   const id = `sheet-${Date.now()}-${next}`;
   sheets.value = [...sheets.value, { id, name: `Sheet${next}` }];
   nextTick(() => switchSheet(id));
+}
+
+function removeKey(record, key) {
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+function deleteSheet(id) {
+  if (sheets.value.length <= 1) {
+    return;
+  }
+  const index = sheets.value.findIndex((sheet) => sheet.id === id);
+  if (index < 0) {
+    return;
+  }
+  const wasActive = id === activeSheetId.value;
+  const nextSheet = sheets.value[index + 1] ?? sheets.value[index - 1];
+  if (wasActive) {
+    activeGrid.value?.commitActiveEdit?.();
+    activeGrid.value?.cancelCut?.();
+  }
+
+  sheets.value = sheets.value.filter((sheet) => sheet.id !== id);
+  sheetInfo.value = removeKey(sheetInfo.value, id);
+  sheetStyles.value = removeKey(sheetStyles.value, id);
+  sheetHistory.value = removeKey(sheetHistory.value, id);
+  sheetStats.value = removeKey(sheetStats.value, id);
+  gridRefs.delete(id);
+  gridRefCallbacks.delete(id);
+  gridVersion.value += 1;
+
+  if (wasActive && nextSheet) {
+    activeSheetId.value = nextSheet.id;
+    applyActiveSheetState(nextSheet.id);
+    nextTick(() => {
+      activeGrid.value?.refreshActiveState?.();
+      activeGrid.value?.focusGrid?.();
+    });
+  }
 }
 
 function renameSheet({ id, name }) {
