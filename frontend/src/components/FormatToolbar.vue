@@ -17,17 +17,39 @@
     <n-divider vertical />
 
     <div class="toolbar-group" data-group="font">
-      <n-button size="small" disabled title="字体（UI-2）">
-        <n-icon><TextFieldsOutlined /></n-icon>
-      </n-button>
-      <n-button size="small" disabled title="字号（UI-2）">
-        <n-icon><FormatSizeOutlined /></n-icon>
-        <span class="control-text">13</span>
-      </n-button>
-      <n-button size="small" disabled title="增大字号（UI-2）">
+      <select
+        class="font-select"
+        :value="activeStyle.fontFamily ?? ''"
+        title="字体"
+        @change="setFontFamily($event.target.value)"
+      >
+        <option v-for="option in fontOptions" :key="option.value" :value="option.value">
+          {{ option.label }}
+        </option>
+      </select>
+      <n-input-number
+        class="size-input"
+        size="small"
+        :min="MIN_FONT_SIZE"
+        :max="MAX_FONT_SIZE"
+        :value="activeStyle.fontSize"
+        title="字号"
+        @update:value="setFontSize"
+      />
+      <n-button
+        size="small"
+        :disabled="activeStyle.fontSize >= MAX_FONT_SIZE"
+        title="增大字号"
+        @click="stepFontSize(1)"
+      >
         <n-icon><TextIncreaseOutlined /></n-icon>
       </n-button>
-      <n-button size="small" disabled title="减小字号（UI-2）">
+      <n-button
+        size="small"
+        :disabled="activeStyle.fontSize <= MIN_FONT_SIZE"
+        title="减小字号"
+        @click="stepFontSize(-1)"
+      >
         <n-icon><TextDecreaseOutlined /></n-icon>
       </n-button>
     </div>
@@ -50,15 +72,23 @@
         >
           <n-icon><FormatItalicOutlined /></n-icon>
         </n-button>
-        <n-button disabled title="下划线（UI-2）">
+        <n-button
+          :type="activeStyle.underline ? 'primary' : 'default'"
+          title="下划线（Ctrl+U）"
+          @click="toggle('underline')"
+        >
           <n-icon><FormatUnderlinedOutlined /></n-icon>
         </n-button>
-        <n-button disabled title="删除线（UI-2）">
+        <n-button
+          :type="activeStyle.strike ? 'primary' : 'default'"
+          title="删除线"
+          @click="toggle('strike')"
+        >
           <n-icon><StrikethroughSOutlined /></n-icon>
         </n-button>
       </n-button-group>
 
-      <n-popover trigger="click" placement="bottom-start">
+      <n-popover v-model:show="textColorOpen" trigger="click" placement="bottom-start">
         <template #trigger>
           <n-button size="small" title="文本颜色">
             <n-icon><FormatColorTextOutlined /></n-icon>
@@ -72,7 +102,7 @@
             class="swatch"
             :style="{ backgroundColor: color }"
             :title="color"
-            @click="applyStyle({ textColor: color })"
+            @click="applyStyle({ textColor: color }); textColorOpen = false"
           />
         </div>
       </n-popover>
@@ -81,7 +111,7 @@
     <n-divider vertical />
 
     <div class="toolbar-group" data-group="fill">
-      <n-popover trigger="click" placement="bottom-start">
+      <n-popover v-model:show="fillOpen" trigger="click" placement="bottom-start">
         <template #trigger>
           <n-button size="small" title="填充颜色">
             <n-icon><FormatColorFillOutlined /></n-icon>
@@ -98,23 +128,23 @@
             class="swatch"
             :style="{ backgroundColor: color.value ?? '#ffffff' }"
             :title="color.label"
-            @click="applyStyle({ backgroundColor: color.value })"
+            @click="applyStyle({ backgroundColor: color.value }); fillOpen = false"
           >
             <span v-if="color.value === null" class="swatch-none">/</span>
           </button>
         </div>
       </n-popover>
 
-      <n-popover trigger="click" placement="bottom-start">
+      <n-popover v-model:show="borderOpen" trigger="click" placement="bottom-start">
         <template #trigger>
           <n-button size="small" title="边框">
             <n-icon><BorderAllOutlined /></n-icon>
           </n-button>
         </template>
         <div class="menu-column">
-          <n-button text size="small" @click="action('border', 'all')">全部边框</n-button>
-          <n-button text size="small" @click="action('border', 'outer')">外框</n-button>
-          <n-button text size="small" @click="action('border', 'none')">无边框</n-button>
+          <n-button text size="small" @click="action('border', 'all'); borderOpen = false">全部边框</n-button>
+          <n-button text size="small" @click="action('border', 'outer'); borderOpen = false">外框</n-button>
+          <n-button text size="small" @click="action('border', 'none'); borderOpen = false">无边框</n-button>
         </div>
       </n-popover>
 
@@ -153,26 +183,68 @@
         </n-button>
       </n-button-group>
 
-      <n-popover trigger="click" placement="bottom-start">
+      <n-popover v-model:show="verticalOpen" trigger="click" placement="bottom-start">
         <template #trigger>
-          <n-button size="small" disabled title="垂直对齐（UI-2）">
+          <n-button size="small" title="垂直对齐">
             <n-icon><VerticalAlignCenterOutlined /></n-icon>
           </n-button>
         </template>
         <div class="menu-column">
-          <n-button text size="small" disabled>顶端对齐</n-button>
-          <n-button text size="small" disabled>垂直居中</n-button>
-          <n-button text size="small" disabled>底端对齐</n-button>
+          <n-button
+            text
+            size="small"
+            :type="activeStyle.verticalAlign === 'top' ? 'primary' : 'default'"
+            @click="setVerticalAlign('top')"
+          >
+            顶端对齐
+          </n-button>
+          <n-button
+            text
+            size="small"
+            :type="activeStyle.verticalAlign === 'middle' ? 'primary' : 'default'"
+            @click="setVerticalAlign('middle')"
+          >
+            垂直居中
+          </n-button>
+          <n-button
+            text
+            size="small"
+            :type="activeStyle.verticalAlign === 'bottom' ? 'primary' : 'default'"
+            @click="setVerticalAlign('bottom')"
+          >
+            底端对齐
+          </n-button>
         </div>
       </n-popover>
 
-      <n-button size="small" disabled title="文本换行（UI-2）">
+      <n-button
+        size="small"
+        :type="activeStyle.wrapText ? 'primary' : 'default'"
+        title="文本换行"
+        @click="toggle('wrapText')"
+      >
         <n-icon><WrapTextOutlined /></n-icon>
       </n-button>
 
-      <n-button size="small" disabled title="文本旋转（UI-2）">
-        <n-icon><RotateRightOutlined /></n-icon>
-      </n-button>
+      <n-popover v-model:show="rotationOpen" trigger="click" placement="bottom-start">
+        <template #trigger>
+          <n-button size="small" :type="activeStyle.rotation !== 0 ? 'primary' : 'default'" title="文本旋转">
+            <n-icon><RotateRightOutlined /></n-icon>
+          </n-button>
+        </template>
+        <div class="menu-column">
+          <n-button
+            v-for="angle in rotationOptions"
+            :key="angle"
+            text
+            size="small"
+            :type="activeStyle.rotation === angle ? 'primary' : 'default'"
+            @click="setRotation(angle)"
+          >
+            {{ angle === 0 ? '不旋转' : `${angle}°` }}
+          </n-button>
+        </div>
+      </n-popover>
     </div>
 
     <n-divider vertical />
@@ -195,10 +267,10 @@
       >
         <n-icon><PercentOutlined /></n-icon>
       </n-button>
-      <n-button size="small" disabled title="增加小数位数（UI-2）">
+      <n-button size="small" title="增加小数位数" @click="stepDecimals(1)">
         <n-icon><AddOutlined /></n-icon>
       </n-button>
-      <n-button size="small" disabled title="减小小数位数（UI-2）">
+      <n-button size="small" title="减小小数位数" @click="stepDecimals(-1)">
         <n-icon><RemoveOutlined /></n-icon>
       </n-button>
       <n-button size="small" disabled title="公式（阶段 6）">
@@ -219,22 +291,23 @@
 
     <div class="toolbar-spacer" />
 
-    <n-popover trigger="click" placement="bottom-end">
+    <n-popover v-model:show="moreOpen" trigger="click" placement="bottom-end">
       <template #trigger>
         <n-button size="small" title="更多行列操作">更多</n-button>
       </template>
       <div class="menu-column">
-        <n-button text size="small" @click="action('hide', 'rows')">隐藏行</n-button>
-        <n-button text size="small" @click="action('hide', 'columns')">隐藏列</n-button>
-        <n-button text size="small" @click="action('show', 'rows')">显示行</n-button>
-        <n-button text size="small" @click="action('show', 'columns')">显示列</n-button>
+        <n-button text size="small" @click="action('hide', 'rows'); moreOpen = false">隐藏行</n-button>
+        <n-button text size="small" @click="action('hide', 'columns'); moreOpen = false">隐藏列</n-button>
+        <n-button text size="small" @click="action('show', 'rows'); moreOpen = false">显示行</n-button>
+        <n-button text size="small" @click="action('show', 'columns'); moreOpen = false">显示列</n-button>
       </div>
     </n-popover>
   </div>
 </template>
 
 <script setup>
-import { NButton, NButtonGroup, NDivider, NIcon, NPopover, NSelect } from 'naive-ui';
+import { ref } from 'vue';
+import { NButton, NButtonGroup, NDivider, NIcon, NInputNumber, NPopover, NSelect } from 'naive-ui';
 import {
   AddOutlined,
   BorderAllOutlined,
@@ -248,7 +321,6 @@ import {
   FormatColorTextOutlined,
   FormatItalicOutlined,
   FormatPaintOutlined,
-  FormatSizeOutlined,
   FormatUnderlinedOutlined,
   FunctionsOutlined,
   MergeTypeOutlined,
@@ -260,12 +332,16 @@ import {
   SortOutlined,
   StrikethroughSOutlined,
   TextDecreaseOutlined,
-  TextFieldsOutlined,
   TextIncreaseOutlined,
   UndoOutlined,
   VerticalAlignCenterOutlined,
   WrapTextOutlined,
 } from '@vicons/material';
+import {
+  FONT_FAMILIES,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+} from '@/spreadsheet/core/style.js';
 
 const props = defineProps({
   activeStyle: { type: Object, required: true },
@@ -281,6 +357,32 @@ const formatOptions = [
   { label: '百分比', value: 'percent' },
   { label: '日期', value: 'date' },
 ];
+
+const FONT_LABELS = {
+  'Microsoft YaHei': '微软雅黑',
+  SimSun: '宋体',
+  DengXian: '等线',
+  Arial: 'Arial',
+  Calibri: 'Calibri',
+  Georgia: 'Georgia',
+};
+
+const fontOptions = [
+  { label: '默认', value: '' },
+  ...FONT_FAMILIES.map((family) => ({
+    label: FONT_LABELS[family] ?? family,
+    value: family,
+  })),
+];
+
+const rotationOptions = [0, 45, -45, 90];
+
+const textColorOpen = ref(false);
+const fillOpen = ref(false);
+const borderOpen = ref(false);
+const verticalOpen = ref(false);
+const rotationOpen = ref(false);
+const moreOpen = ref(false);
 
 const textColors = ['#1f2329', '#d93025', '#1a73e8', '#188038', '#b06000'];
 
@@ -303,6 +405,53 @@ function applyStyle(patch) {
 function toggle(key) {
   applyStyle({ [key]: !props.activeStyle[key] });
 }
+
+function setFontFamily(value) {
+  applyStyle({ fontFamily: value || null });
+}
+
+function setFontSize(value) {
+  const size = Number(value);
+  if (!Number.isFinite(size)) {
+    return;
+  }
+  applyStyle({
+    fontSize: Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(size))),
+  });
+}
+
+function stepFontSize(delta) {
+  const current = Number.isFinite(props.activeStyle.fontSize)
+    ? props.activeStyle.fontSize
+    : 13;
+  const next = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, current + delta));
+  if (next !== current) {
+    applyStyle({ fontSize: next });
+  }
+}
+
+function setVerticalAlign(value) {
+  applyStyle({ verticalAlign: value });
+  verticalOpen.value = false;
+}
+
+function setRotation(value) {
+  applyStyle({ rotation: value });
+  rotationOpen.value = false;
+}
+
+function stepDecimals(delta) {
+  const style = props.activeStyle;
+  const current = Number.isInteger(style.decimals)
+    ? style.decimals
+    : style.numberFormat === 'percent'
+      ? 0
+      : 2;
+  const next = Math.min(6, Math.max(0, current + delta));
+  if (next !== current) {
+    applyStyle({ decimals: next });
+  }
+}
 </script>
 
 <style scoped>
@@ -311,8 +460,8 @@ function toggle(key) {
   flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: 4px;
+  padding: 6px 8px;
   border-bottom: 1px solid #e5e7eb;
   background-color: #ffffff;
 }
@@ -320,7 +469,7 @@ function toggle(key) {
 .toolbar-group {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .toolbar-spacer {
@@ -338,8 +487,30 @@ function toggle(key) {
   font-size: 16px;
 }
 
+.font-select {
+  width: 88px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid #dfeee2;
+  border-radius: 8px;
+  background-color: #f7fbf8;
+  color: var(--sl-ink, #073106);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.font-select:focus {
+  border-color: #358051;
+  box-shadow: 0 0 0 2px rgba(53, 128, 81, 0.14);
+}
+
+.size-input {
+  width: 54px;
+}
+
 .format-select {
-  width: 96px;
+  width: 88px;
 }
 
 .color-indicator {
@@ -393,7 +564,7 @@ function toggle(key) {
 
 .format-toolbar :deep(.n-divider--vertical) {
   height: 20px;
-  margin: 0 4px;
+  margin: 0 2px;
   background-color: #e3f0e6;
 }
 

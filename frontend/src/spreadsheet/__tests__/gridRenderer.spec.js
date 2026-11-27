@@ -16,6 +16,8 @@ function createFakeContext() {
     clip: 0,
     save: 0,
     restore: 0,
+    translate: 0,
+    rotate: 0,
   };
   const texts = [];
   const ctx = {
@@ -60,6 +62,15 @@ function createFakeContext() {
       calls.stroke += 1;
     },
     setLineDash() {},
+    translate() {
+      calls.translate += 1;
+    },
+    rotate() {
+      calls.rotate += 1;
+    },
+    measureText(text) {
+      return { width: String(text).length * 7 };
+    },
     setTransform() {},
   };
   return ctx;
@@ -145,6 +156,49 @@ describe('gridRenderer', () => {
     });
 
     expect(ctx.calls.strokeRect).toBe(1);
+  });
+
+  it('支持字号、下划线、删除线、换行与旋转绘制', () => {
+    const ctx = createFakeContext();
+    createGridRenderer().draw(ctx, {
+      layout,
+      viewport,
+      scrollLeft: 0,
+      scrollTop: 0,
+      activeCell: { row: 0, col: 0 },
+      getCell: (row, col) => (row === 0 && col === 0 ? createTextCell('A1') : undefined),
+      getStyle: (row, col) =>
+        row === 0 && col === 0
+          ? {
+              fontSize: 18,
+              underline: true,
+              strike: true,
+              wrapText: true,
+              verticalAlign: 'top',
+            }
+          : undefined,
+      width: 848,
+      height: 624,
+    });
+
+    expect(ctx.calls.fillText).toBeGreaterThanOrEqual(1);
+    expect(ctx.calls.stroke).toBeGreaterThan(0);
+    expect(ctx.calls.rotate).toBe(0);
+
+    const rotated = createFakeContext();
+    createGridRenderer().draw(rotated, {
+      layout,
+      viewport,
+      scrollLeft: 0,
+      scrollTop: 0,
+      activeCell: { row: 0, col: 0 },
+      getCell: (row, col) => (row === 0 && col === 0 ? createTextCell('A1') : undefined),
+      getStyle: (row, col) =>
+        row === 0 && col === 0 ? { rotation: 45 } : undefined,
+      width: 848,
+      height: 624,
+    });
+    expect(rotated.calls.rotate).toBe(1);
   });
 
   it('活动单元格使用白底且不再单独描边', () => {

@@ -1,14 +1,34 @@
 import { DEFAULT_STYLE, normalizeStyle } from './style.js';
 
-const numberFormatter = new Intl.NumberFormat('zh-CN', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const formatterCache = new Map();
 
-const percentFormatter = new Intl.NumberFormat('zh-CN', {
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
-});
+function numberFormatter(decimals) {
+  const key = `number:${decimals}`;
+  if (!formatterCache.has(key)) {
+    formatterCache.set(
+      key,
+      new Intl.NumberFormat('zh-CN', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      }),
+    );
+  }
+  return formatterCache.get(key);
+}
+
+function percentFormatter(decimals) {
+  const key = `percent:${decimals}`;
+  if (!formatterCache.has(key)) {
+    formatterCache.set(
+      key,
+      new Intl.NumberFormat('zh-CN', {
+        minimumFractionDigits: decimals ?? 0,
+        maximumFractionDigits: decimals ?? 2,
+      }),
+    );
+  }
+  return formatterCache.get(key);
+}
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/;
 
@@ -30,6 +50,7 @@ function formatDate(raw) {
  * 按样式中的数字格式把原始输入转换为展示文本。
  *
  * 无法解析为数字/日期时保留原始输入，避免吞掉用户内容。
+ * decimals 只对 number/percent 生效；显式设置时覆盖默认精度。
  *
  * @param {{ rawInput?: string } | undefined} cell 单元格
  * @param {object} [style] 样式
@@ -45,11 +66,15 @@ export function formatCellText(cell, style) {
   switch (resolved.numberFormat) {
     case 'number': {
       const value = Number(raw);
-      return Number.isFinite(value) ? numberFormatter.format(value) : raw;
+      return Number.isFinite(value)
+        ? numberFormatter(resolved.decimals ?? 2).format(value)
+        : raw;
     }
     case 'percent': {
       const value = Number(raw);
-      return Number.isFinite(value) ? `${percentFormatter.format(value * 100)}%` : raw;
+      return Number.isFinite(value)
+        ? `${percentFormatter(resolved.decimals).format(value * 100)}%`
+        : raw;
     }
     case 'date':
       return formatDate(raw);

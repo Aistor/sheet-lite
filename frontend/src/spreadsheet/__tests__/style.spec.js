@@ -31,6 +31,41 @@ describe('样式模型', () => {
     expect(merged.borders.left).toBe(false);
   });
 
+  it('UI-2 字段规范化与非法值回退', () => {
+    const style = normalizeStyle({
+      fontFamily: 'Arial',
+      fontSize: 18.6,
+      underline: true,
+      strike: true,
+      verticalAlign: 'bottom',
+      wrapText: true,
+      rotation: -45,
+      decimals: 3,
+    });
+
+    expect(style.fontFamily).toBe('Arial');
+    expect(style.fontSize).toBe(19);
+    expect(style.underline).toBe(true);
+    expect(style.strike).toBe(true);
+    expect(style.verticalAlign).toBe('bottom');
+    expect(style.wrapText).toBe(true);
+    expect(style.rotation).toBe(-45);
+    expect(style.decimals).toBe(3);
+
+    const fallback = normalizeStyle({
+      fontFamily: 'Comic Sans MS',
+      fontSize: 200,
+      verticalAlign: 'center',
+      rotation: 30,
+      decimals: 9,
+    });
+    expect(fallback.fontFamily).toBeNull();
+    expect(fallback.fontSize).toBe(72);
+    expect(fallback.verticalAlign).toBe('middle');
+    expect(fallback.rotation).toBe(0);
+    expect(fallback.decimals).toBeNull();
+  });
+
   it('比较样式是否一致并识别默认样式', () => {
     expect(stylesEqual({}, DEFAULT_STYLE)).toBe(true);
     expect(stylesEqual({ bold: true }, DEFAULT_STYLE)).toBe(false);

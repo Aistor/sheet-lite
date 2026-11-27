@@ -29,6 +29,45 @@ describe('formatCellText', () => {
     );
   });
 
+  it('数值格式支持显式小数位', () => {
+    expect(
+      formatCellText(
+        cell('12345.6'),
+        normalizeStyle({ numberFormat: 'number', decimals: 0 }),
+      ),
+    ).toBe('12,346');
+    expect(
+      formatCellText(
+        cell('12345.6'),
+        normalizeStyle({ numberFormat: 'number', decimals: 3 }),
+      ),
+    ).toBe('12,345.600');
+  });
+
+  it('百分比支持显式小数位，通用/日期忽略 decimals', () => {
+    expect(
+      formatCellText(
+        cell('0.256'),
+        normalizeStyle({ numberFormat: 'percent', decimals: 0 }),
+      ),
+    ).toBe('26%');
+    expect(
+      formatCellText(
+        cell('0.256'),
+        normalizeStyle({ numberFormat: 'percent', decimals: 3 }),
+      ),
+    ).toBe('25.600%');
+    expect(
+      formatCellText(cell('00123'), normalizeStyle({ decimals: 3 })),
+    ).toBe('00123');
+    expect(
+      formatCellText(
+        cell('2026-11-16'),
+        normalizeStyle({ numberFormat: 'date', decimals: 3 }),
+      ),
+    ).toBe('2026-11-16');
+  });
+
   it('无法解析时保留原始输入', () => {
     expect(formatCellText(cell('abc'), normalizeStyle({ numberFormat: 'number' }))).toBe('abc');
     expect(formatCellText(cell('not-a-date'), normalizeStyle({ numberFormat: 'date' }))).toBe(

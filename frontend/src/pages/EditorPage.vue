@@ -49,10 +49,18 @@ const activeInfo = ref(null);
 const activeStyle = ref({
   bold: false,
   italic: false,
+  underline: false,
+  strike: false,
+  fontFamily: null,
+  fontSize: 13,
   align: 'left',
+  verticalAlign: 'middle',
+  wrapText: false,
+  rotation: 0,
   textColor: '#1f2329',
   backgroundColor: null,
   numberFormat: 'general',
+  decimals: null,
 });
 const canUndo = ref(false);
 const canRedo = ref(false);

@@ -359,6 +359,56 @@ export function createGridRenderer({ theme = {} } = {}) {
     ctx.restore();
   }
 
+  function fontFamilyCss(fontFamily) {
+    if (!fontFamily) {
+      return '"Segoe UI", "PingFang SC", sans-serif';
+    }
+    return `"${fontFamily}", "Segoe UI", "PingFang SC", sans-serif`;
+  }
+
+  function wrapTextLines(ctx, text, maxWidth) {
+    const lines = [];
+    for (const paragraph of text.split(/\r?\n/)) {
+      if (paragraph === '') {
+        lines.push('');
+        continue;
+      }
+      let current = '';
+      for (const char of paragraph) {
+        const candidate = current + char;
+        if (current !== '' && ctx.measureText(candidate).width > maxWidth) {
+          lines.push(current);
+          current = char;
+        } else {
+          current = candidate;
+        }
+      }
+      lines.push(current);
+    }
+    return lines.length > 0 ? lines : [''];
+  }
+
+  function drawTextDecorations(ctx, style, lineY, textWidth, align, x) {
+    if (!style.underline && !style.strike) {
+      return;
+    }
+    const left = align === 'center' ? x - textWidth / 2 : align === 'right' ? x - textWidth : x;
+    ctx.strokeStyle = style.textColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (style.underline) {
+      const underlineY = lineY + style.fontSize * 0.42;
+      ctx.moveTo(left, underlineY + 0.5);
+      ctx.lineTo(left + textWidth, underlineY + 0.5);
+    }
+    if (style.strike) {
+      const strikeY = lineY - style.fontSize * 0.02;
+      ctx.moveTo(left, strikeY + 0.5);
+      ctx.lineTo(left + textWidth, strikeY + 0.5);
+    }
+    ctx.stroke();
+  }
+
   function drawCellTexts(ctx, params) {
     const {
       viewport,
@@ -379,7 +429,6 @@ export function createGridRenderer({ theme = {} } = {}) {
     ctx.beginPath();
     ctx.rect(bodyLeft, bodyTop, bodyWidth, bodyHeight);
     ctx.clip();
-    ctx.textBaseline = 'middle';
 
     for (let row = viewport.firstRow; row <= viewport.lastRow; row += 1) {
       const rowHeight = cellHeight(row);
@@ -399,23 +448,75 @@ export function createGridRenderer({ theme = {} } = {}) {
         }
         const x = cellX(col);
         const y = cellY(row);
+        const padding = 6;
+        const availableWidth = Math.max(0, colWidth - padding * 2);
+        if (availableWidth <= 0 || rowHeight <= 2) {
+          continue;
+        }
+
         ctx.save();
         ctx.beginPath();
         ctx.rect(x + 1, y + 1, colWidth - 2, rowHeight - 2);
         ctx.clip();
-        ctx.font = `${style.italic ? 'italic ' : ''}${style.bold ? '700 ' : ''}${currentTheme.cellFontSize}px "Segoe UI", "PingFang SC", sans-serif`;
+        ctx.font = `${style.italic ? 'italic ' : ''}${style.bold ? '700 ' : ''}${
+          style.fontSize
+        }px ${fontFamilyCss(style.fontFamily)}`;
         ctx.fillStyle = style.textColor;
-        const verticalCenter = y + rowHeight / 2;
-        if (style.align === 'center') {
-          ctx.textAlign = 'center';
-          ctx.fillText(text, x + colWidth / 2, verticalCenter);
-        } else if (style.align === 'right') {
-          ctx.textAlign = 'right';
-          ctx.fillText(text, x + colWidth - 6, verticalCenter);
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = style.align === 'center' ? 'center' : style.align === 'right' ? 'right' : 'left';
+        const alignX =
+          style.align === 'center'
+            ? x + colWidth / 2
+            : style.align === 'right'
+              ? x + colWidth - padding
+              : x + padding;
+
+        if (style.rotation !== 0) {
+          ctx.translate(x + colWidth / 2, y + rowHeight / 2);
+          ctx.rotate((style.rotation * Math.PI) / 180);
+          const localX =
+            style.align === 'center' ? 0 : style.align === 'right' ? colWidth / 2 - padding : -colWidth / 2 + padding;
+          ctx.fillText(text, localX, 0);
+          drawTextDecorations(
+            ctx,
+            style,
+            0,
+            ctx.measureText(text).width,
+            style.align,
+            localX,
+          );
         } else {
-          ctx.textAlign = 'left';
-          ctx.fillText(text, x + 6, verticalCenter);
+          const lines = style.wrapText
+            ? wrapTextLines(ctx, text, availableWidth)
+            : [text.replace(/\r?\n/g, ' ')];
+          const lineHeight = style.fontSize * 1.25;
+          const visibleHeight = Math.max(0, rowHeight - 4);
+          const maxLines = Math.max(1, Math.floor(visibleHeight / lineHeight));
+          const visibleLines = lines.slice(0, maxLines);
+          const blockHeight = visibleLines.length * lineHeight;
+          let firstBaseline;
+          if (style.verticalAlign === 'top') {
+            firstBaseline = y + 2 + lineHeight / 2;
+          } else if (style.verticalAlign === 'bottom') {
+            firstBaseline = y + rowHeight - 2 - blockHeight + lineHeight / 2;
+          } else {
+            firstBaseline = y + (rowHeight - blockHeight) / 2 + lineHeight / 2;
+          }
+
+          visibleLines.forEach((line, index) => {
+            const lineY = firstBaseline + index * lineHeight;
+            ctx.fillText(line, alignX, lineY);
+            drawTextDecorations(
+              ctx,
+              style,
+              lineY,
+              ctx.measureText(line).width,
+              style.align,
+              alignX,
+            );
+          });
         }
+
         ctx.restore();
         stats.texts += 1;
       }
