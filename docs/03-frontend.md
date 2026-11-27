@@ -8,7 +8,7 @@ frontend/
 ├── src/
 │   ├── app/                    # 应用初始化、路由守卫、全局插件
 │   ├── pages/                  # 工作簿列表、编辑器页面
-│   ├── components/             # 应用外壳：AppHeader、FormatToolbar、FormulaBar
+│   ├── components/             # 外壳与网格交互：页头、工具栏、编辑栏、右键菜单、底栏
 │   ├── api/                    # HTTP client 与 API 封装
 │   ├── stores/                 # Pinia：用户、工作簿导航等应用状态
 │   └── spreadsheet/
@@ -17,7 +17,7 @@ frontend/
 │       ├── viewport/           # 滚动状态、可视范围、overscan、冻结区视口
 │       ├── layout/             # 逻辑坐标/像素坐标转换、尺寸索引
 │       ├── rendering/          # Canvas 绘制、绘制缓存、脏区管理
-│       ├── interaction/        # 鼠标/键盘/输入法、焦点、选区交互
+│       ├── interaction/        # 鼠标/键盘/输入法、焦点、选区、右键菜单交互
 │       ├── commands/           # 命令定义、执行、撤销重做
 │       ├── clipboard/          # TSV/HTML/内部格式复制粘贴
 │       ├── formula/            # 公式引擎适配、依赖与重算调度
@@ -203,6 +203,7 @@ export function createSpreadsheetEngine(options) {
 - 单元格地址统一显示在编辑栏左侧的名称框；编辑栏显示原始输入，格式化展示由渲染层负责。
 - 图标统一使用 `@vicons/material` 的具名导入（按需打包）；页头使用 icon-only mark，原动画 logo 用于首次启动动画，品牌资源放 `public/` 并遵循 `prefers-reduced-motion`。
 - 工具栏分组、编辑栏行为与分阶段落地的详细规格见 [13 应用外壳](13-ui-shell.md)。
+- 网格右键菜单、结构操作、渲染窗口与底栏的规格见 [14 网格交互](14-grid-interactions-statusbar.md)。右键菜单只做展示与意图收集；剪切/插入/删除/清除必须走网格命令层，底栏只读统计，不得直接修改 Store。
 
 ## 3. 核心模型示例
 

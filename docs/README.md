@@ -18,6 +18,7 @@
 11. [开发环境、构建与部署](11-devops.md)
 12. [架构决策记录](12-decisions.md)
 13. [应用外壳：工具栏、编辑栏与品牌](13-ui-shell.md)
+14. [网格交互：右键菜单、结构操作与底栏](14-grid-interactions-statusbar.md)
 
 ## 开发环境约定
 
