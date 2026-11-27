@@ -15,6 +15,7 @@
       @dblclick="handleDoubleClick"
       @keydown="handleKeyDown"
       @paste="handlePaste"
+      @contextmenu="handleContextMenu"
     >
       <div class="grid-spacer" :style="spacerStyle"></div>
     </div>
@@ -34,6 +35,21 @@
       @blur="commitEdit"
     />
     <div v-if="notice" class="grid-notice">{{ notice }}</div>
+    <GridContextMenu
+      :open="contextMenu.open"
+      :x="contextMenu.x"
+      :y="contextMenu.y"
+      :groups="contextMenu.groups"
+      @select="handleContextMenuSelect"
+      @close="closeContextMenu"
+    />
+    <GridDimensionDialog
+      :open="dimensionDialog.open"
+      :title="dimensionDialog.title"
+      :value="dimensionDialog.value"
+      @confirm="handleDimensionConfirm"
+      @cancel="dimensionDialog.open = false"
+    />
   </div>
 </template>
 
@@ -49,6 +65,7 @@ import {
   extendColumnSelection,
   extendRowSelection,
   extendSelection,
+  isSingleCellSelection,
   moveActiveCell,
   parseSelectionReference,
   selectionActiveCell,
@@ -65,7 +82,28 @@ import { createSetCellsBatchCommand } from '@/spreadsheet/commands/setCellsBatch
 import { createSetRangeStyleCommand } from '@/spreadsheet/commands/setRangeStyleCommand.js';
 import { createSetCellsStyleCommand } from '@/spreadsheet/commands/setCellsStyleCommand.js';
 import { createSetAreaStyleCommand } from '@/spreadsheet/commands/setAreaStyleCommand.js';
-import { MAX_PASTE_CELLS, parseTsv, serializeRangeToTsv } from '@/spreadsheet/clipboard/tsv.js';
+import {
+  createHideColumnsCommand,
+  createHideRowsCommand,
+  createResizeColumnsCommand,
+  createResizeRowsCommand,
+  createShowColumnsCommand,
+  createShowRowsCommand,
+} from '@/spreadsheet/commands/dimensionCommand.js';
+import {
+  createClearRangeCommand,
+  createMoveRangeCommand,
+  createPasteRangeCommand,
+} from '@/spreadsheet/commands/rangeCommand.js';
+import { buildContextMenu } from '@/spreadsheet/interaction/contextMenu.js';
+import GridContextMenu from '@/components/grid/GridContextMenu.vue';
+import GridDimensionDialog from '@/components/grid/GridDimensionDialog.vue';
+import {
+  MAX_PASTE_CELLS,
+  MAX_PASTE_CHARS,
+  parseTsv,
+  serializeRangeToTsv,
+} from '@/spreadsheet/clipboard/tsv.js';
 import {
   autoScrollDelta,
   clampScroll,
@@ -107,9 +145,19 @@ const notice = ref('');
 
 const cellStore = new SparseCellStore();
 const styleStore = new SparseStyleStore();
-const commandContext = { store: cellStore, styleStore };
+const commandContext = { store: cellStore, styleStore, layout };
 const commands = createCommandManager({
-  onApplied: () => {
+  onApplied: (result) => {
+    mutationVersion += 1;
+    const layoutCommand =
+      result?.layoutChanged ||
+      /^(HIDE_|SHOW_|RESIZE_)/.test(result?.undone ?? '');
+    if (layoutCommand) {
+      afterLayoutChange();
+    }
+    if (!suppressCutCancel && cutRange.value) {
+      degradeCut();
+    }
     scheduleDraw();
     emitActiveStyle();
     emitActiveInfo();
@@ -120,6 +168,13 @@ const renderer = createGridRenderer();
 
 const MAX_STYLE_CELLS = 100_000;
 const layoutVersion = ref(0);
+const cutRange = ref(null);
+const contextMenu = ref({ open: false, x: 0, y: 0, kind: 'cell', groups: [] });
+const dimensionDialog = ref({ open: false, type: 'row', value: 24, title: '' });
+
+let clipboard = null;
+let mutationVersion = 0;
+let suppressCutCancel = false;
 
 let editorText = '';
 let composing = false;
@@ -278,6 +333,7 @@ function drawFrame() {
       mode: selection.value.mode,
       ...selectionRange(selection.value, layout),
     },
+    cutRange: cutRange.value,
     getCell: (row, col) => cellStore.get(row, col),
     getStyle: (row, col) => styleStore.resolve(row, col),
     width: state.width,
@@ -622,8 +678,32 @@ function handleResizeMove(event) {
 }
 
 function endResize() {
+  if (!resizeState) {
+    return;
+  }
+  const finished = resizeState;
+  const finalSize =
+    finished.type === 'column'
+      ? layout.columnSizeOf(finished.index)
+      : layout.rowSizeOf(finished.index);
   resizeState = null;
   window.removeEventListener('pointermove', handleResizeMove);
+  if (finalSize !== finished.startSize) {
+    const command =
+      finished.type === 'column'
+        ? createResizeColumnsCommand({
+            columns: [finished.index],
+            size: finalSize,
+            beforeSizes: [finished.startSize],
+          })
+        : createResizeRowsCommand({
+            rows: [finished.index],
+            size: finalSize,
+            beforeSizes: [finished.startSize],
+          });
+    commands.execute(command, commandContext);
+    return;
+  }
   handleResize();
 }
 
@@ -644,6 +724,22 @@ function afterLayoutChange() {
   handleResize();
 }
 
+function rangeRows(range) {
+  const rows = [];
+  for (let row = range.startRow; row <= range.endRow; row += 1) {
+    rows.push(row);
+  }
+  return rows;
+}
+
+function rangeColumns(range) {
+  const columns = [];
+  for (let col = range.startCol; col <= range.endCol; col += 1) {
+    columns.push(col);
+  }
+  return columns;
+}
+
 function hideSelectedRows() {
   const range = selectionRange(selection.value, layout);
   const count = range.endRow - range.startRow + 1;
@@ -651,10 +747,7 @@ function hideSelectedRows() {
     showNotice('选区行数过多，暂不支持批量隐藏');
     return;
   }
-  for (let row = range.startRow; row <= range.endRow; row += 1) {
-    layout.setRowHeight(row, 0);
-  }
-  afterLayoutChange();
+  commands.execute(createHideRowsCommand({ rows: rangeRows(range) }), commandContext);
 }
 
 function hideSelectedColumns() {
@@ -664,26 +757,265 @@ function hideSelectedColumns() {
     showNotice('选区列数过多，暂不支持批量隐藏');
     return;
   }
-  for (let col = range.startCol; col <= range.endCol; col += 1) {
-    layout.setColumnWidth(col, 0);
-  }
-  afterLayoutChange();
+  commands.execute(createHideColumnsCommand({ columns: rangeColumns(range) }), commandContext);
 }
 
 function showSelectedRows() {
   const range = selectionRange(selection.value, layout);
+  const rows = [];
   for (let row = range.startRow; row <= range.endRow; row += 1) {
-    layout.resetRowHeight(row);
+    if (layout.isRowHidden(row)) {
+      rows.push(row);
+    }
   }
-  afterLayoutChange();
+  if (rows.length === 0) {
+    return;
+  }
+  if (rows.length > 2000) {
+    showNotice('选区行数过多，暂不支持批量显示');
+    return;
+  }
+  commands.execute(createShowRowsCommand({ rows }), commandContext);
 }
 
 function showSelectedColumns() {
   const range = selectionRange(selection.value, layout);
+  const columns = [];
   for (let col = range.startCol; col <= range.endCol; col += 1) {
-    layout.resetColumnWidth(col);
+    if (layout.isColumnHidden(col)) {
+      columns.push(col);
+    }
   }
-  afterLayoutChange();
+  if (columns.length === 0) {
+    return;
+  }
+  if (columns.length > 200) {
+    showNotice('选区列数过多，暂不支持批量显示');
+    return;
+  }
+  commands.execute(createShowColumnsCommand({ columns }), commandContext);
+}
+
+function selectionContainsCell(cell) {
+  if (selection.value.mode !== 'cells') {
+    return false;
+  }
+  const range = selectionRange(selection.value, layout);
+  return (
+    cell.row >= range.startRow &&
+    cell.row <= range.endRow &&
+    cell.col >= range.startCol &&
+    cell.col <= range.endCol
+  );
+}
+
+function selectionContainsColumn(col) {
+  if (selection.value.mode !== 'columns') {
+    return false;
+  }
+  const start = Math.min(selection.value.anchorCol, selection.value.focusCol);
+  const end = Math.max(selection.value.anchorCol, selection.value.focusCol);
+  return col >= start && col <= end;
+}
+
+function selectionContainsRow(row) {
+  if (selection.value.mode !== 'rows') {
+    return false;
+  }
+  const start = Math.min(selection.value.anchorRow, selection.value.focusRow);
+  const end = Math.max(selection.value.anchorRow, selection.value.focusRow);
+  return row >= start && row <= end;
+}
+
+function selectedRowsAllHidden() {
+  const range = selectionRange(selection.value, layout);
+  for (let row = range.startRow; row <= range.endRow; row += 1) {
+    if (!layout.isRowHidden(row)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function selectedColumnsAllHidden() {
+  const range = selectionRange(selection.value, layout);
+  for (let col = range.startCol; col <= range.endCol; col += 1) {
+    if (!layout.isColumnHidden(col)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function canCopySelection() {
+  const range = selectionRange(selection.value, layout);
+  let count = 0;
+  for (const entry of cellStore.entriesInRange(range)) {
+    void entry;
+    count += 1;
+    if (count > MAX_PASTE_CELLS) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function openContextMenu(kind, x, y) {
+  const canPaste = Boolean(clipboard) || Boolean(navigator.clipboard?.readText);
+  const canCopy = canCopySelection();
+  const hideDisabled =
+    kind === 'row' ? selectedRowsAllHidden() : kind === 'column' ? selectedColumnsAllHidden() : false;
+  contextMenu.value = {
+    open: true,
+    x,
+    y,
+    kind,
+    groups: buildContextMenu(kind, { canPaste, canCopy, hideDisabled }).groups,
+  };
+}
+
+function handleContextMenu(event) {
+  event.preventDefault();
+  if (editing.value) {
+    commitEdit();
+  }
+  const scroller = scrollerRef.value;
+  if (!scroller) {
+    return;
+  }
+  const rect = scroller.getBoundingClientRect();
+  const localX = event.clientX - rect.left;
+  const localY = event.clientY - rect.top;
+  if (localX < layout.headerWidth && localY < layout.headerHeight) {
+    return;
+  }
+
+  if (localY < layout.headerHeight && localX >= layout.headerWidth) {
+    const col = columnIndexAtPointer(event.clientX);
+    if (col < 0) {
+      return;
+    }
+    if (!selectionContainsColumn(col)) {
+      selection.value = createColumnSelection(col);
+    }
+    openContextMenu('column', event.clientX, event.clientY);
+    return;
+  }
+
+  if (localX < layout.headerWidth && localY >= layout.headerHeight) {
+    const row = rowIndexAtPointer(event.clientY);
+    if (row < 0) {
+      return;
+    }
+    if (!selectionContainsRow(row)) {
+      selection.value = createRowSelection(row);
+    }
+    openContextMenu('row', event.clientX, event.clientY);
+    return;
+  }
+
+  const cell = cellAt(event.clientX, event.clientY);
+  if (!cell) {
+    return;
+  }
+  if (!selectionContainsCell(cell)) {
+    selection.value = createSelection(cell);
+  }
+  openContextMenu('cell', event.clientX, event.clientY);
+}
+
+function openActiveContextMenu() {
+  const scroller = scrollerRef.value;
+  if (!scroller) {
+    return;
+  }
+  const { row, col } = activeCell.value;
+  const rect = scroller.getBoundingClientRect();
+  const cellRect = cellScreenRect({
+    layout,
+    scrollLeft: state.scrollLeft,
+    scrollTop: state.scrollTop,
+    row,
+    col,
+  });
+  openContextMenu(
+    'cell',
+    rect.left + cellRect.left + Math.min(24, cellRect.width),
+    rect.top + cellRect.top + cellRect.height,
+  );
+}
+
+function closeContextMenu() {
+  contextMenu.value = { ...contextMenu.value, open: false };
+  focusScroller();
+}
+
+function openDimensionDialog(type) {
+  const range = selectionRange(selection.value, layout);
+  const index = type === 'row' ? range.startRow : range.startCol;
+  dimensionDialog.value = {
+    open: true,
+    type,
+    value: type === 'row' ? layout.rowSizeOf(index) : layout.columnSizeOf(index),
+    title: type === 'row' ? '调整行高' : '调整列宽',
+  };
+}
+
+function handleDimensionConfirm(size) {
+  const dialog = dimensionDialog.value;
+  const range = selectionRange(selection.value, layout);
+  const count = dialog.type === 'row' ? range.endRow - range.startRow + 1 : range.endCol - range.startCol + 1;
+  if (count > 1000) {
+    showNotice('选区过大，暂不支持一次性调整尺寸');
+    dimensionDialog.value = { ...dialog, open: false };
+    return;
+  }
+  if (dialog.type === 'row') {
+    commands.execute(
+      createResizeRowsCommand({ rows: rangeRows(range), size }),
+      commandContext,
+    );
+  } else {
+    commands.execute(
+      createResizeColumnsCommand({ columns: rangeColumns(range), size }),
+      commandContext,
+    );
+  }
+  dimensionDialog.value = { ...dialog, open: false };
+}
+
+function handleContextMenuSelect(id) {
+  closeContextMenu();
+  switch (id) {
+    case 'cut':
+      cutSelection();
+      break;
+    case 'copy':
+      copySelection('copy');
+      break;
+    case 'paste':
+      void pasteFromMenu();
+      break;
+    case 'clear':
+    case 'clear-row':
+    case 'clear-column':
+      clearSelection();
+      break;
+    case 'hide-row':
+      hideSelectedRows();
+      break;
+    case 'hide-column':
+      hideSelectedColumns();
+      break;
+    case 'resize-row':
+      openDimensionDialog('row');
+      break;
+    case 'resize-column':
+      openDimensionDialog('column');
+      break;
+    default:
+      break;
+  }
 }
 
 function handleDoubleClick(event) {
@@ -833,30 +1165,188 @@ function selectAddress(input) {
   return true;
 }
 
-function copySelection() {
+function buildClipboardPayload(mode) {
   const range = selectionRange(selection.value, layout);
-  const rows = range.endRow - range.startRow + 1;
-  const columns = range.endCol - range.startCol + 1;
-  if (rows * columns > MAX_PASTE_CELLS) {
-    showNotice('选区过大，暂不支持一次性复制');
+  const rowCount = range.endRow - range.startRow + 1;
+  const columnCount = range.endCol - range.startCol + 1;
+  const cells = [];
+  for (const { row, col, cell } of cellStore.entriesInRange(range)) {
+    cells.push({
+      rowOffset: row - range.startRow,
+      colOffset: col - range.startCol,
+      rawInput: cell.rawInput,
+    });
+  }
+  if (cells.length > MAX_PASTE_CELLS) {
+    showNotice('选区非空单元格过多，暂不支持一次性复制');
+    return null;
+  }
+  return {
+    mode,
+    worksheetId: 'sheet-1',
+    range: {
+      startRow: range.startRow,
+      startCol: range.startCol,
+      endRow: range.endRow,
+      endCol: range.endCol,
+    },
+    rowCount,
+    columnCount,
+    cells,
+    sourceMutationVersion: mode === 'cut' ? mutationVersion : null,
+    systemClipboardState: 'unknown',
+  };
+}
+
+function writeSystemClipboard(payload) {
+  if (!navigator.clipboard?.writeText) {
+    payload.systemClipboardState = 'failed';
+    return;
+  }
+  if (payload.rowCount * payload.columnCount > MAX_PASTE_CELLS) {
+    payload.systemClipboardState = 'failed';
+    showNotice('该范围仅支持在当前工作表内部粘贴');
     return;
   }
   const text = serializeRangeToTsv({
-    range,
+    range: payload.range,
     getCell: (row, col) => cellStore.get(row, col),
   });
-  navigator.clipboard
-    .writeText(text)
-    .then(() => showNotice(`已复制 ${rows} 行 × ${columns} 列`))
-    .catch(() => showNotice('复制失败：浏览器拒绝剪贴板访问'));
-}
-
-function handlePaste(event) {
-  const text = event.clipboardData?.getData('text/plain') ?? '';
-  if (text === '') {
+  if (text.length > MAX_PASTE_CHARS) {
+    payload.systemClipboardState = 'failed';
+    showNotice('该范围仅支持在当前工作表内部粘贴');
     return;
   }
-  event.preventDefault();
+  navigator.clipboard
+    .writeText(text)
+    .then(() => {
+      if (clipboard === payload) {
+        payload.systemClipboardState = 'written';
+      }
+    })
+    .catch(() => {
+      payload.systemClipboardState = 'failed';
+    });
+}
+
+function copySelection(mode = 'copy') {
+  const payload = buildClipboardPayload(mode);
+  if (!payload) {
+    return;
+  }
+  clipboard = payload;
+  payload.systemClipboardState = navigator.clipboard?.writeText ? 'written' : 'failed';
+  cutRange.value = mode === 'cut' ? { ...payload.range } : null;
+  writeSystemClipboard(payload);
+  scheduleDraw();
+  const action = mode === 'cut' ? '剪切' : '复制';
+  showNotice(`已${action} ${payload.rowCount} 行 × ${payload.columnCount} 列`);
+}
+
+function cutSelection() {
+  copySelection('cut');
+}
+
+function degradeCut() {
+  cutRange.value = null;
+  if (clipboard?.mode === 'cut') {
+    clipboard.mode = 'copy';
+    clipboard.sourceMutationVersion = null;
+  }
+  scheduleDraw();
+}
+
+function handleWindowBlur() {
+  if (clipboard?.mode === 'cut' || cutRange.value) {
+    cutRange.value = null;
+    if (clipboard) {
+      clipboard.mode = 'copy';
+      clipboard.sourceMutationVersion = null;
+      clipboard.systemClipboardState = 'unknown';
+    }
+    scheduleDraw();
+  }
+}
+
+function getPasteTarget(payload) {
+  const { row, col } = activeCell.value;
+  let startRow = row;
+  let startCol = col;
+  const current = selection.value;
+  if (current.mode === 'cells' && !isSingleCellSelection(current)) {
+    const range = selectionRange(current, layout);
+    const targetRows = range.endRow - range.startRow + 1;
+    const targetColumns = range.endCol - range.startCol + 1;
+    if (targetRows !== payload.rowCount || targetColumns !== payload.columnCount) {
+      showNotice('目标选区尺寸与剪贴板不一致');
+      return null;
+    }
+    startRow = range.startRow;
+    startCol = range.startCol;
+  }
+  const endRow = startRow + payload.rowCount - 1;
+  const endCol = startCol + payload.columnCount - 1;
+  if (endRow >= layout.rowCount || endCol >= layout.columnCount) {
+    showNotice('粘贴范围超出工作表边界');
+    return null;
+  }
+  return { startRow, endRow, startCol, endCol };
+}
+
+function pasteInternal() {
+  const payload = clipboard;
+  if (!payload) {
+    return false;
+  }
+  const target = getPasteTarget(payload);
+  if (!target) {
+    return false;
+  }
+  const cells = payload.cells.map((entry) => ({
+    row: target.startRow + entry.rowOffset,
+    col: target.startCol + entry.colOffset,
+    input: entry.rawInput,
+  }));
+  const validCut =
+    payload.mode === 'cut' && payload.sourceMutationVersion === mutationVersion;
+
+  if (validCut) {
+    suppressCutCancel = true;
+    try {
+      commands.execute(
+        createMoveRangeCommand({
+          sourceRange: payload.range,
+          targetRange: target,
+          cells,
+        }),
+        commandContext,
+      );
+    } finally {
+      suppressCutCancel = false;
+    }
+    clipboard = null;
+    cutRange.value = null;
+  } else {
+    commands.execute(
+      createPasteRangeCommand({ targetRange: target, cells }),
+      commandContext,
+    );
+    if (payload.mode === 'cut') {
+      degradeCut();
+    }
+  }
+
+  selection.value = {
+    mode: 'cells',
+    anchor: { row: target.startRow, col: target.startCol },
+    focus: { row: target.endRow, col: target.endCol },
+  };
+  scheduleDraw();
+  showNotice(`已粘贴 ${payload.rowCount} 行 × ${payload.columnCount} 列`);
+  return true;
+}
+
+function applyTsvPaste(text, startRow = activeCell.value.row, startCol = activeCell.value.col) {
   let rows;
   try {
     rows = parseTsv(text);
@@ -864,46 +1354,85 @@ function handlePaste(event) {
     showNotice(
       error instanceof RangeError ? '粘贴内容超出单次限制（10 万单元格 / 5 MB）' : '粘贴内容格式无法解析',
     );
-    return;
+    return false;
   }
   if (rows.length === 0) {
-    return;
+    return false;
   }
   const columnCount = Math.max(...rows.map((fields) => fields.length));
-  const { row, col } = activeCell.value;
-  if (row + rows.length > layout.rowCount || col + columnCount > layout.columnCount) {
+  if (startRow + rows.length > layout.rowCount || startCol + columnCount > layout.columnCount) {
     showNotice('粘贴范围超出工作表边界');
-    return;
+    return false;
   }
 
   const cells = [];
   rows.forEach((fields, rowOffset) => {
     fields.forEach((input, colOffset) => {
-      cells.push({ row: row + rowOffset, col: col + colOffset, input });
+      cells.push({ row: startRow + rowOffset, col: startCol + colOffset, input });
     });
   });
   commands.execute(createSetCellsBatchCommand({ cells }), commandContext);
   selection.value = {
-    anchor: { row, col },
+    mode: 'cells',
+    anchor: { row: startRow, col: startCol },
     focus: {
-      row: row + rows.length - 1,
-      col: col + columnCount - 1,
+      row: startRow + rows.length - 1,
+      col: startCol + columnCount - 1,
     },
   };
   scheduleDraw();
   showNotice(`已粘贴 ${rows.length} 行 × ${columnCount} 列`);
+  return true;
+}
+
+function handlePaste(event) {
+  if (clipboard?.mode === 'cut' && clipboard.sourceMutationVersion === mutationVersion) {
+    event.preventDefault();
+    pasteInternal();
+    return;
+  }
+  const text = event.clipboardData?.getData('text/plain') ?? '';
+  if (text !== '') {
+    event.preventDefault();
+    applyTsvPaste(text);
+    return;
+  }
+  if (clipboard) {
+    event.preventDefault();
+    pasteInternal();
+  }
+}
+
+async function pasteFromMenu() {
+  if (clipboard?.mode === 'cut' && clipboard.sourceMutationVersion === mutationVersion) {
+    pasteInternal();
+    return;
+  }
+  if (clipboard && clipboard.systemClipboardState !== 'unknown') {
+    pasteInternal();
+    return;
+  }
+  if (navigator.clipboard?.readText) {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text !== '') {
+        applyTsvPaste(text);
+        return;
+      }
+    } catch {
+      // 读取失败时回退内部剪贴板。
+    }
+  }
+  if (clipboard) {
+    pasteInternal();
+    return;
+  }
+  showNotice('剪贴板为空');
 }
 
 function clearSelection() {
   const range = selectionRange(selection.value, layout);
-  const cells = [];
-  for (const { row, col } of cellStore.entriesInRange(range)) {
-    cells.push({ row, col, input: '' });
-  }
-  if (cells.length === 0) {
-    return;
-  }
-  commands.execute(createSetCellsBatchCommand({ cells }), commandContext);
+  commands.execute(createClearRangeCommand({ range }), commandContext);
 }
 
 function emitActiveStyle() {
@@ -1072,7 +1601,12 @@ function handleKeyDown(event) {
   const modifier = event.ctrlKey || event.metaKey;
   if (modifier && event.key.toLowerCase() === 'c') {
     event.preventDefault();
-    copySelection();
+    copySelection('copy');
+    return;
+  }
+  if (modifier && event.key.toLowerCase() === 'x') {
+    event.preventDefault();
+    cutSelection();
     return;
   }
   if (modifier && event.key.toLowerCase() === 'z') {
@@ -1097,6 +1631,16 @@ function handleKeyDown(event) {
   if (event.key === 'Delete' || event.key === 'Backspace') {
     event.preventDefault();
     clearSelection();
+    return;
+  }
+  if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
+    event.preventDefault();
+    openActiveContextMenu();
+    return;
+  }
+  if (event.key === 'Escape' && cutRange.value) {
+    event.preventDefault();
+    degradeCut();
     return;
   }
   if (event.key === 'Tab') {
@@ -1166,7 +1710,15 @@ onMounted(() => {
   handleResize();
   emitActiveInfo();
   emitHistory();
+  window.addEventListener('blur', handleWindowBlur);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 });
+
+function handleVisibilityChange() {
+  if (document.hidden) {
+    handleWindowBlur();
+  }
+}
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
@@ -1177,6 +1729,8 @@ onBeforeUnmount(() => {
   }
   window.removeEventListener('pointermove', handlePointerMove);
   window.removeEventListener('pointermove', handleResizeMove);
+  window.removeEventListener('blur', handleWindowBlur);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
   if (frameHandle !== 0) {
     window.cancelAnimationFrame(frameHandle);
     frameHandle = 0;

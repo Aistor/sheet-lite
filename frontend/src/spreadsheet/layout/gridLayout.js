@@ -28,8 +28,8 @@ function assertPositiveNumber(value, name) {
 /**
  * 网格布局：逻辑坐标、像素偏移与尺寸查询。
  *
- * 行高/列宽默认统一，可通过覆盖项调整或隐藏（尺寸 0）；
- * 不创建完整尺寸数组，所有查询按稀疏覆盖计算。
+ * 行高/列宽默认统一，可通过覆盖项调整；隐藏状态独立保存，
+ * 隐藏项可视尺寸为 0，但保留用户自定义尺寸；不创建完整尺寸数组。
  *
  * @param {object} [options] 布局参数
  * @returns {object} 布局对象
@@ -93,6 +93,16 @@ export function createGridLayout({
     },
 
     /**
+     * 指定行的原始高度（忽略隐藏）。
+     *
+     * @param {number} row 行索引
+     * @returns {number} 原始行高
+     */
+    rowSizeOf(row) {
+      return rows.rawSize(row);
+    },
+
+    /**
      * 指定列的像素宽度。
      *
      * @param {number} col 列索引
@@ -100,6 +110,36 @@ export function createGridLayout({
      */
     columnWidthOf(col) {
       return columns.get(col);
+    },
+
+    /**
+     * 指定列的原始宽度（忽略隐藏）。
+     *
+     * @param {number} col 列索引
+     * @returns {number} 原始列宽
+     */
+    columnSizeOf(col) {
+      return columns.rawSize(col);
+    },
+
+    /**
+     * 指定行是否隐藏。
+     *
+     * @param {number} row 行索引
+     * @returns {boolean} 是否隐藏
+     */
+    isRowHidden(row) {
+      return rows.isHidden(row);
+    },
+
+    /**
+     * 指定列是否隐藏。
+     *
+     * @param {number} col 列索引
+     * @returns {boolean} 是否隐藏
+     */
+    isColumnHidden(col) {
+      return columns.isHidden(col);
     },
 
     /**
@@ -181,7 +221,7 @@ export function createGridLayout({
     },
 
     /**
-     * 设置行高（0 = 隐藏）。
+     * 设置行高；0 表示隐藏（保留原尺寸）。
      *
      * @param {number} row 行索引
      * @param {number} height 行高
@@ -191,7 +231,7 @@ export function createGridLayout({
     },
 
     /**
-     * 设置列宽（0 = 隐藏）。
+     * 设置列宽；0 表示隐藏（保留原尺寸）。
      *
      * @param {number} col 列索引
      * @param {number} width 列宽
@@ -201,7 +241,43 @@ export function createGridLayout({
     },
 
     /**
-     * 恢复行高默认值。
+     * 隐藏行，保留原行高。
+     *
+     * @param {number} row 行索引
+     */
+    hideRow(row) {
+      rows.hide(row);
+    },
+
+    /**
+     * 显示行，恢复原行高。
+     *
+     * @param {number} row 行索引
+     */
+    showRow(row) {
+      rows.show(row);
+    },
+
+    /**
+     * 隐藏列，保留原列宽。
+     *
+     * @param {number} col 列索引
+     */
+    hideColumn(col) {
+      columns.hide(col);
+    },
+
+    /**
+     * 显示列，恢复原列宽。
+     *
+     * @param {number} col 列索引
+     */
+    showColumn(col) {
+      columns.show(col);
+    },
+
+    /**
+     * 恢复行高默认值并取消隐藏。
      *
      * @param {number} row 行索引
      */
@@ -210,7 +286,7 @@ export function createGridLayout({
     },
 
     /**
-     * 恢复列宽默认值。
+     * 恢复列宽默认值并取消隐藏。
      *
      * @param {number} col 列索引
      */

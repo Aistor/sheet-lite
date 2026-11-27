@@ -48,6 +48,22 @@ describe('SparseDimensionStore', () => {
     expect(store.indexAt(71, 10)).toBe(2);
   });
 
+  it('隐藏保留自定义尺寸，显示后恢复', () => {
+    const store = new SparseDimensionStore(24);
+    store.set(2, 48);
+    store.hide(2);
+
+    expect(store.get(2)).toBe(0);
+    expect(store.rawSize(2)).toBe(48);
+    expect(store.isHidden(2)).toBe(true);
+    expect(store.total(3)).toBe(48);
+    expect(store.offsetOf(2)).toBe(48);
+
+    store.show(2);
+    expect(store.get(2)).toBe(48);
+    expect(store.rawSize(2)).toBe(48);
+  });
+
   it('全部隐藏时返回 -1', () => {
     const store = new SparseDimensionStore(24);
     store.set(0, 0);

@@ -1,11 +1,11 @@
 /**
- * 稀疏尺寸存储：行高/列宽的默认值 + 少量覆盖项。
+ * 稀疏尺寸存储：行高/列宽的默认值 + 少量覆盖项 + 独立隐藏状态。
  *
  * 不创建完整尺寸数组；偏移量用“默认值 × 序号 + 覆盖增量前缀和”计算。
- * 隐藏行列用尺寸 0 表示。
+ * 隐藏不再复用尺寸 0：隐藏时保留用户自定义尺寸，显示后恢复原尺寸。
  */
 
-/** 尺寸下限（0 = 隐藏）。 */
+/** 尺寸下限（0 仍兼容旧的“设为 0 即隐藏”调用，但内部转成隐藏状态）。 */
 export const MIN_DIMENSION = 0;
 
 /** 尺寸上限，避免 NaN/无穷大破坏滚动模型。 */
@@ -45,17 +45,29 @@ export class SparseDimensionStore {
     assertSize(defaultSize);
     this.defaultSize = defaultSize;
     this.overrides = new Map();
+    this.hidden = new Set();
     this.sorted = [];
     this.prefix = [];
   }
 
   /**
-   * 读取指定索引的尺寸。
+   * 读取指定索引的可见尺寸（隐藏为 0）。
    *
    * @param {number} index 索引
-   * @returns {number} 尺寸
+   * @returns {number} 可见尺寸
    */
   get(index) {
+    return this.isHidden(index) ? 0 : this.rawSize(index);
+  }
+
+  /**
+   * 读取指定索引的原始尺寸（忽略隐藏）。
+   *
+   * @param {number} index 索引
+   * @returns {number} 原始尺寸
+   */
+  rawSize(index) {
+    assertIndex(index);
     return this.overrides.get(index) ?? this.defaultSize;
   }
 
@@ -66,11 +78,37 @@ export class SparseDimensionStore {
    * @returns {boolean} 是否隐藏
    */
   isHidden(index) {
-    return this.get(index) === 0;
+    return this.hidden.has(index);
   }
 
   /**
-   * 设置尺寸；等于默认值时删除覆盖。
+   * 隐藏指定索引，保留原始尺寸。
+   *
+   * @param {number} index 索引
+   * @returns {SparseDimensionStore} 当前存储
+   */
+  hide(index) {
+    assertIndex(index);
+    this.hidden.add(index);
+    this.rebuildIndex();
+    return this;
+  }
+
+  /**
+   * 显示指定索引，恢复原始尺寸。
+   *
+   * @param {number} index 索引
+   * @returns {SparseDimensionStore} 当前存储
+   */
+  show(index) {
+    assertIndex(index);
+    this.hidden.delete(index);
+    this.rebuildIndex();
+    return this;
+  }
+
+  /**
+   * 设置尺寸；0 兼容为隐藏，等于默认值时删除覆盖。
    *
    * @param {number} index 索引
    * @param {number} size 尺寸
@@ -79,6 +117,12 @@ export class SparseDimensionStore {
   set(index, size) {
     assertIndex(index);
     assertSize(size);
+    if (size === 0) {
+      this.hidden.add(index);
+      this.rebuildIndex();
+      return this;
+    }
+    this.hidden.delete(index);
     if (size === this.defaultSize) {
       this.overrides.delete(index);
     } else {
@@ -89,34 +133,36 @@ export class SparseDimensionStore {
   }
 
   /**
-   * 恢复默认尺寸。
+   * 恢复默认尺寸并取消隐藏。
    *
    * @param {number} index 索引
    */
   reset(index) {
     this.overrides.delete(index);
+    this.hidden.delete(index);
     this.rebuildIndex();
   }
 
   /**
-   * 清除全部覆盖。
+   * 清除全部覆盖与隐藏状态。
    */
   resetAll() {
     this.overrides.clear();
+    this.hidden.clear();
     this.rebuildIndex();
   }
 
   /**
-   * 覆盖项数量。
+   * 覆盖项数量（含隐藏项）。
    *
    * @returns {number} 数量
    */
   get size() {
-    return this.overrides.size;
+    return this.overrides.size + this.hidden.size;
   }
 
   /**
-   * 计算指定索引之前的累计尺寸。
+   * 计算指定索引之前的累计可见尺寸。
    *
    * @param {number} index 索引
    * @returns {number} 偏移
@@ -129,14 +175,14 @@ export class SparseDimensionStore {
   }
 
   /**
-   * 计算内容总尺寸。
+   * 计算内容总可见尺寸。
    *
    * @param {number} count 索引数量
    * @returns {number} 总尺寸
    */
   total(count) {
     const delta = this.prefix.length > 0 ? this.prefix[this.prefix.length - 1] : 0;
-    return count * this.defaultSize + delta;
+    return Math.max(0, count * this.defaultSize + delta);
   }
 
   /**
@@ -150,7 +196,11 @@ export class SparseDimensionStore {
     if (count <= 0) {
       return -1;
     }
-    const maxOffset = Math.max(0, this.total(count) - 1);
+    const total = this.total(count);
+    if (total <= 0) {
+      return -1;
+    }
+    const maxOffset = Math.max(0, total - 1);
     const target = Math.min(Math.max(0, offset), maxOffset);
     let low = 0;
     let high = count - 1;
@@ -163,18 +213,20 @@ export class SparseDimensionStore {
       }
     }
     let index = low;
-    while (index < count && this.get(index) === 0) {
+    while (index < count && this.isHidden(index)) {
       index += 1;
     }
     return index < count ? index : -1;
   }
 
   rebuildIndex() {
-    this.sorted = [...this.overrides.keys()].sort((a, b) => a - b);
+    const keys = new Set([...this.overrides.keys(), ...this.hidden]);
+    this.sorted = [...keys].sort((a, b) => a - b);
     this.prefix = [];
     let running = 0;
     for (const index of this.sorted) {
-      running += this.overrides.get(index) - this.defaultSize;
+      const visible = this.hidden.has(index) ? 0 : this.rawSize(index);
+      running += visible - this.defaultSize;
       this.prefix.push(running);
     }
   }

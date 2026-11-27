@@ -16,6 +16,7 @@ export const DEFAULT_GRID_THEME = Object.freeze({
   selectionFill: 'rgba(53, 128, 81, 0.15)',
   selectionBorder: '#358051',
   selectionGridLine: '#a9d3b7',
+  cutBorder: '#073106',
   cellText: '#1f2329',
   cellBorder: '#1f2329',
   cellFontSize: 13,
@@ -51,6 +52,7 @@ export function createGridRenderer({ theme = {} } = {}) {
       scrollTop,
       activeCell,
       selection,
+      cutRange,
       getCell,
       getStyle,
       width,
@@ -76,6 +78,7 @@ export function createGridRenderer({ theme = {} } = {}) {
       layout,
       viewport,
       selection,
+      cutRange,
       activeCell,
       getStyle,
       bodyLeft,
@@ -144,6 +147,7 @@ export function createGridRenderer({ theme = {} } = {}) {
     const {
       viewport,
       selection,
+      cutRange,
       activeCell,
       getStyle,
       bodyLeft,
@@ -337,6 +341,19 @@ export function createGridRenderer({ theme = {} } = {}) {
         }
         ctx.stroke();
       }
+    }
+
+    if (cutRange) {
+      const x = cellX(cutRange.startCol);
+      const y = cellY(cutRange.startRow);
+      const width0 = cellX(cutRange.endCol + 1) - x;
+      const height0 = cellY(cutRange.endRow + 1) - y;
+      ctx.save();
+      ctx.strokeStyle = currentTheme.cutBorder;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(x + 1, y + 1, width0 - 2, height0 - 2);
+      ctx.restore();
     }
 
     ctx.restore();

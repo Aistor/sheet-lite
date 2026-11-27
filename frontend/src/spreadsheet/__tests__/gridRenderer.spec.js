@@ -59,6 +59,7 @@ function createFakeContext() {
     stroke() {
       calls.stroke += 1;
     },
+    setLineDash() {},
     setTransform() {},
   };
   return ctx;
@@ -99,6 +100,51 @@ describe('gridRenderer', () => {
     expect(stats.labels).toBe(stats.rows + stats.columns);
     expect(ctx.calls.fillText).toBe(stats.labels);
     expect(ctx.calls.save).toBe(ctx.calls.restore);
+  });
+
+  it('模拟百万行/万列时也只绘制可视窗口', () => {
+    const fullLayout = createGridLayout();
+    const fullViewport = computeViewport({
+      scrollLeft: 0,
+      scrollTop: 0,
+      viewportWidth: 1200,
+      viewportHeight: 800,
+      layout: fullLayout,
+    });
+    const ctx = createFakeContext();
+    const stats = createGridRenderer().draw(ctx, {
+      layout: fullLayout,
+      viewport: fullViewport,
+      scrollLeft: 0,
+      scrollTop: 0,
+      activeCell: { row: 0, col: 0 },
+      width: 1200,
+      height: 800,
+    });
+
+    expect(stats.rows).toBeLessThanOrEqual(
+      fullViewport.lastRow - fullViewport.firstRow + 1,
+    );
+    expect(stats.columns).toBeLessThanOrEqual(
+      fullViewport.lastCol - fullViewport.firstCol + 1,
+    );
+    expect(stats.labels).toBe(stats.rows + stats.columns);
+  });
+
+  it('剪切区域绘制虚线框', () => {
+    const ctx = createFakeContext();
+    createGridRenderer().draw(ctx, {
+      layout,
+      viewport,
+      scrollLeft: 0,
+      scrollTop: 0,
+      activeCell: { row: 0, col: 0 },
+      cutRange: { startRow: 0, startCol: 0, endRow: 1, endCol: 1 },
+      width: 848,
+      height: 624,
+    });
+
+    expect(ctx.calls.strokeRect).toBe(1);
   });
 
   it('活动单元格使用白底且不再单独描边', () => {
