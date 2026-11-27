@@ -204,6 +204,9 @@ function handleToolbarAction({ type, payload }) {
     case 'number-format':
       gridRef.value?.applyNumberFormat?.(payload);
       break;
+    case 'decimals':
+      gridRef.value?.applyDecimals?.(payload);
+      break;
     case 'hide':
       if (payload === 'rows') {
         gridRef.value?.hideSelectedRows?.();

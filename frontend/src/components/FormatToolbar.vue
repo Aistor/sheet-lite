@@ -441,16 +441,7 @@ function setRotation(value) {
 }
 
 function stepDecimals(delta) {
-  const style = props.activeStyle;
-  const current = Number.isInteger(style.decimals)
-    ? style.decimals
-    : style.numberFormat === 'percent'
-      ? 0
-      : 2;
-  const next = Math.min(6, Math.max(0, current + delta));
-  if (next !== current) {
-    applyStyle({ decimals: next });
-  }
+  action('decimals', delta);
 }
 </script>
 

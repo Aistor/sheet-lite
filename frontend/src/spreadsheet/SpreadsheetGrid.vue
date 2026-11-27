@@ -56,7 +56,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { columnIndexToLabel, toA1 } from '@/spreadsheet/core/coordinates.js';
-import { formatCellText } from '@/spreadsheet/core/format.js';
+import { formatCellText, isSafeNumericInput } from '@/spreadsheet/core/format.js';
 import {
   createAllSelection,
   createColumnSelection,
@@ -74,6 +74,7 @@ import {
 import { createGridLayout } from '@/spreadsheet/layout/gridLayout.js';
 import { cellScreenRect } from '@/spreadsheet/layout/editorRect.js';
 import { createGridRenderer } from '@/spreadsheet/rendering/gridRenderer.js';
+import { fontString, wrapTextLines } from '@/spreadsheet/rendering/textLayout.js';
 import { SparseCellStore } from '@/spreadsheet/store/sparseCellStore.js';
 import { SparseStyleStore } from '@/spreadsheet/store/sparseStyleStore.js';
 import { createCommandManager } from '@/spreadsheet/commands/commandManager.js';
@@ -158,6 +159,9 @@ const commands = createCommandManager({
     if (!suppressCutCancel && cutRange.value) {
       degradeCut();
     }
+    if (autoRows.size > 0) {
+      scheduleAutoHeights(false);
+    }
     scheduleDraw();
     emitActiveStyle();
     emitActiveInfo();
@@ -175,6 +179,9 @@ const dimensionDialog = ref({ open: false, type: 'row', value: 24, title: '' });
 let clipboard = null;
 let mutationVersion = 0;
 let suppressCutCancel = false;
+const autoRows = new Set();
+const measureContext = document.createElement('canvas').getContext('2d');
+let autoHeightFrame = 0;
 
 let editorText = '';
 let composing = false;
@@ -688,6 +695,9 @@ function endResize() {
       : layout.rowSizeOf(finished.index);
   resizeState = null;
   window.removeEventListener('pointermove', handleResizeMove);
+  if (finished.type === 'row') {
+    autoRows.delete(finished.index);
+  }
   if (finalSize !== finished.startSize) {
     const command =
       finished.type === 'column'
@@ -722,6 +732,80 @@ function handleHoverMove(event) {
 function afterLayoutChange() {
   layoutVersion.value += 1;
   handleResize();
+}
+
+function scheduleAutoHeights(force = false) {
+  if (!force && autoRows.size === 0) {
+    return;
+  }
+  if (autoHeightFrame !== 0) {
+    return;
+  }
+  autoHeightFrame = window.requestAnimationFrame(() => {
+    autoHeightFrame = 0;
+    recalculateAutoHeights();
+  });
+}
+
+function recalculateAutoHeights() {
+  if (!measureContext) {
+    return;
+  }
+  const range = {
+    startRow: 0,
+    startCol: 0,
+    endRow: layout.rowCount - 1,
+    endCol: layout.columnCount - 1,
+  };
+  const needed = new Map();
+  for (const { row, col, cell } of cellStore.entriesInRange(range)) {
+    if (layout.isRowHidden(row)) {
+      continue;
+    }
+    const width = layout.columnWidthOf(col);
+    if (width <= 0) {
+      continue;
+    }
+    const style = styleStore.resolve(row, col);
+    if (!style.wrapText) {
+      continue;
+    }
+    const text = formatCellText(cell, style);
+    if (text === '') {
+      continue;
+    }
+    measureContext.font = fontString(style);
+    const lines = wrapTextLines(text, Math.max(0, width - 12), (value) =>
+      measureContext.measureText(value),
+    );
+    const height = Math.max(
+      layout.rowHeight,
+      Math.ceil(lines.length * style.fontSize * 1.25 + 4),
+    );
+    needed.set(row, Math.max(needed.get(row) ?? 0, height));
+  }
+
+  let changed = false;
+  for (const [row, height] of needed) {
+    if (layout.rowSizeOf(row) !== height) {
+      layout.setRowHeight(row, height);
+      changed = true;
+    }
+    autoRows.add(row);
+  }
+  for (const row of [...autoRows]) {
+    if (needed.has(row) || layout.isRowHidden(row)) {
+      continue;
+    }
+    layout.resetRowHeight(row);
+    autoRows.delete(row);
+    changed = true;
+  }
+  if (changed) {
+    layoutVersion.value += 1;
+    refreshViewport();
+    scheduleDraw();
+  }
 }
 
 function rangeRows(range) {
@@ -971,6 +1055,9 @@ function handleDimensionConfirm(size) {
     return;
   }
   if (dialog.type === 'row') {
+    for (let row = range.startRow; row <= range.endRow; row += 1) {
+      autoRows.delete(row);
+    }
     commands.execute(
       createResizeRowsCommand({ rows: rangeRows(range), size }),
       commandContext,
@@ -1457,6 +1544,7 @@ function applyStyle(patch) {
       createSetRangeStyleCommand({ range, resolvePatch: () => patch }),
       commandContext,
     );
+    scheduleAutoHeights(true);
     emitActiveStyle();
     return;
   }
@@ -1478,6 +1566,7 @@ function applyStyle(patch) {
     }),
     commandContext,
   );
+  scheduleAutoHeights(true);
   emitActiveStyle();
 }
 
@@ -1533,6 +1622,37 @@ function applyNumberFormat(numberFormat) {
   applyStyle({ numberFormat });
 }
 
+function isSafeNumericRaw(raw) {
+  return isSafeNumericInput(raw);
+}
+
+function applyDecimals(delta) {
+  const range = selectionRange(selection.value, layout);
+  const entries = [];
+  for (const entry of cellStore.entriesInRange(range)) {
+    if (entry.cell.rawInput !== '') {
+      entries.push(entry);
+    }
+  }
+  if (entries.length === 0) {
+    showNotice('选区内没有可转换的数值');
+    return;
+  }
+  if (!entries.every((entry) => isSafeNumericRaw(entry.cell.rawInput))) {
+    showNotice('仅支持数值单元格，且有效数字不超过 15 位');
+    return;
+  }
+
+  const style = styleStore.resolve(activeCell.value.row, activeCell.value.col);
+  const current = Number.isInteger(style.decimals)
+    ? style.decimals
+    : style.numberFormat === 'percent'
+      ? 0
+      : 2;
+  const next = Math.min(6, Math.max(0, current + delta));
+  applyStyle({ numberFormat: 'number', decimals: next });
+}
+
 function commitActiveEdit() {
   if (!editing.value) {
     return true;
@@ -1572,6 +1692,7 @@ defineExpose({
   applyStyle,
   applyBorder,
   applyNumberFormat,
+  applyDecimals,
   applyInput,
   commitActiveEdit,
   moveActive,
@@ -1726,6 +1847,10 @@ onBeforeUnmount(() => {
   if (dragFrame !== 0) {
     window.cancelAnimationFrame(dragFrame);
     dragFrame = 0;
+  }
+  if (autoHeightFrame !== 0) {
+    window.cancelAnimationFrame(autoHeightFrame);
+    autoHeightFrame = 0;
   }
   window.removeEventListener('pointermove', handlePointerMove);
   window.removeEventListener('pointermove', handleResizeMove);

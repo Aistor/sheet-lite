@@ -1,6 +1,7 @@
 import { columnIndexToLabel } from '../core/coordinates.js';
 import { formatCellText } from '../core/format.js';
 import { DEFAULT_STYLE, normalizeStyle } from '../core/style.js';
+import { fontString, wrapTextLines } from './textLayout.js';
 
 /** 默认网格主题。 */
 export const DEFAULT_GRID_THEME = Object.freeze({
@@ -359,35 +360,6 @@ export function createGridRenderer({ theme = {} } = {}) {
     ctx.restore();
   }
 
-  function fontFamilyCss(fontFamily) {
-    if (!fontFamily) {
-      return '"Segoe UI", "PingFang SC", sans-serif';
-    }
-    return `"${fontFamily}", "Segoe UI", "PingFang SC", sans-serif`;
-  }
-
-  function wrapTextLines(ctx, text, maxWidth) {
-    const lines = [];
-    for (const paragraph of text.split(/\r?\n/)) {
-      if (paragraph === '') {
-        lines.push('');
-        continue;
-      }
-      let current = '';
-      for (const char of paragraph) {
-        const candidate = current + char;
-        if (current !== '' && ctx.measureText(candidate).width > maxWidth) {
-          lines.push(current);
-          current = char;
-        } else {
-          current = candidate;
-        }
-      }
-      lines.push(current);
-    }
-    return lines.length > 0 ? lines : [''];
-  }
-
   function drawTextDecorations(ctx, style, lineY, textWidth, align, x) {
     if (!style.underline && !style.strike) {
       return;
@@ -458,9 +430,7 @@ export function createGridRenderer({ theme = {} } = {}) {
         ctx.beginPath();
         ctx.rect(x + 1, y + 1, colWidth - 2, rowHeight - 2);
         ctx.clip();
-        ctx.font = `${style.italic ? 'italic ' : ''}${style.bold ? '700 ' : ''}${
-          style.fontSize
-        }px ${fontFamilyCss(style.fontFamily)}`;
+        ctx.font = fontString(style);
         ctx.fillStyle = style.textColor;
         ctx.textBaseline = 'middle';
         ctx.textAlign = style.align === 'center' ? 'center' : style.align === 'right' ? 'right' : 'left';
@@ -472,22 +442,27 @@ export function createGridRenderer({ theme = {} } = {}) {
               : x + padding;
 
         if (style.rotation !== 0) {
-          ctx.translate(x + colWidth / 2, y + rowHeight / 2);
-          ctx.rotate((style.rotation * Math.PI) / 180);
-          const localX =
-            style.align === 'center' ? 0 : style.align === 'right' ? colWidth / 2 - padding : -colWidth / 2 + padding;
-          ctx.fillText(text, localX, 0);
+          const radians = (-style.rotation * Math.PI) / 180;
+          const anchorX = x + padding;
+          const anchorY =
+            style.rotation > 0
+              ? y + rowHeight - padding - style.fontSize / 2
+              : y + padding + style.fontSize / 2;
+          ctx.translate(anchorX, anchorY);
+          ctx.rotate(radians);
+          ctx.textAlign = 'left';
+          ctx.fillText(text, 0, 0);
           drawTextDecorations(
             ctx,
             style,
             0,
             ctx.measureText(text).width,
-            style.align,
-            localX,
+            'left',
+            0,
           );
         } else {
           const lines = style.wrapText
-            ? wrapTextLines(ctx, text, availableWidth)
+            ? wrapTextLines(text, availableWidth, (value) => ctx.measureText(value))
             : [text.replace(/\r?\n/g, ' ')];
           const lineHeight = style.fontSize * 1.25;
           const visibleHeight = Math.max(0, rowHeight - 4);

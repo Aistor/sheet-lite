@@ -46,6 +46,23 @@ function formatDate(raw) {
   return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
 }
 
+export function isSafeNumericInput(raw) {
+  const text = String(raw ?? '').trim();
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) {
+    return false;
+  }
+  const value = Number(text);
+  if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+    return false;
+  }
+  const digits = text
+    .replace(/^[+-]/, '')
+    .replace(/[eE].*$/, '')
+    .replace('.', '')
+    .replace(/^0+/, '');
+  return digits.length <= 15;
+}
+
 /**
  * 按样式中的数字格式把原始输入转换为展示文本。
  *

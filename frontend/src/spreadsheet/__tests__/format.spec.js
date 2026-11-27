@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCellText } from '../core/format.js';
+import { formatCellText, isSafeNumericInput } from '../core/format.js';
 import { normalizeStyle } from '../core/style.js';
 
 const cell = (rawInput) => ({ rawInput, valueType: 'text' });
@@ -18,6 +18,15 @@ describe('formatCellText', () => {
 
   it('百分比格式乘以 100', () => {
     expect(formatCellText(cell('0.256'), normalizeStyle({ numberFormat: 'percent' }))).toBe('25.6%');
+  });
+
+  it('数值安全校验拒绝文本与超精度数字', () => {
+    expect(isSafeNumericInput('123.45')).toBe(true);
+    expect(isSafeNumericInput('-0.5')).toBe(true);
+    expect(isSafeNumericInput('abc')).toBe(false);
+    expect(isSafeNumericInput('')).toBe(false);
+    expect(isSafeNumericInput('12345678901234567890')).toBe(false);
+    expect(isSafeNumericInput('1.1234567890123456')).toBe(false);
   });
 
   it('日期格式统一为 yyyy-MM-dd', () => {
