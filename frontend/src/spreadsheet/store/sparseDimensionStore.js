@@ -162,6 +162,71 @@ export class SparseDimensionStore {
   }
 
   /**
+   * 导出尺寸与隐藏状态快照。
+   *
+   * @returns {{ overrides: Map, hidden: Set }} 快照
+   */
+  snapshot() {
+    return {
+      overrides: new Map(this.overrides),
+      hidden: new Set(this.hidden),
+    };
+  }
+
+  /**
+   * 从快照恢复尺寸与隐藏状态。
+   *
+   * @param {{ overrides: Map, hidden: Set }} snapshot 快照
+   */
+  restore(snapshot) {
+    this.overrides = new Map(snapshot.overrides);
+    this.hidden = new Set(snapshot.hidden);
+    this.rebuildIndex();
+  }
+
+  /**
+   * 在指定索引前插入若干行/列，后续覆盖与隐藏状态整体后移。
+   *
+   * @param {number} index 插入位置
+   * @param {number} count 数量
+   */
+  insert(index, count) {
+    assertIndex(index);
+    if (!Number.isInteger(count) || count <= 0) {
+      throw new RangeError(`插入数量必须是正整数: ${count}`);
+    }
+    const shift = (value) => (value >= index ? value + count : value);
+    this.overrides = new Map(
+      [...this.overrides.entries()].map(([key, value]) => [shift(key), value]),
+    );
+    this.hidden = new Set([...this.hidden].map(shift));
+    this.rebuildIndex();
+  }
+
+  /**
+   * 删除指定索引区间的行/列，后续覆盖与隐藏状态整体前移。
+   *
+   * @param {number} index 删除起点
+   * @param {number} count 数量
+   */
+  delete(index, count) {
+    assertIndex(index);
+    if (!Number.isInteger(count) || count <= 0) {
+      throw new RangeError(`删除数量必须是正整数: ${count}`);
+    }
+    const end = index + count;
+    const shift = (value) => (value >= end ? value - count : value);
+    const keep = (value) => value < index || value >= end;
+    this.overrides = new Map(
+      [...this.overrides.entries()]
+        .filter(([key]) => keep(key))
+        .map(([key, value]) => [shift(key), value]),
+    );
+    this.hidden = new Set([...this.hidden].filter(keep).map(shift));
+    this.rebuildIndex();
+  }
+
+  /**
    * 计算指定索引之前的累计可见尺寸。
    *
    * @param {number} index 索引

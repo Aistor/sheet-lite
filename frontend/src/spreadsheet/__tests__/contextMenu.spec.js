@@ -6,13 +6,27 @@ function labels(menu) {
 }
 
 describe('buildContextMenu', () => {
-  it('单元格菜单顺序固定，插入/删除在 G-2 前禁用', () => {
+  it('单元格菜单顺序固定，插入/删除可打开子菜单', () => {
     const menu = buildContextMenu('cell');
     expect(labels(menu)).toEqual(['剪切', '复制', '粘贴', '插入', '删除', '清除']);
     const items = menu.groups.flatMap((group) => group.items);
-    expect(items.find((entry) => entry.id === 'insert').disabled).toBe(true);
-    expect(items.find((entry) => entry.id === 'delete').disabled).toBe(true);
-    expect(items.find((entry) => entry.id === 'insert').hint).toContain('G-2');
+    expect(items.find((entry) => entry.id === 'insert').disabled).toBe(false);
+    expect(items.find((entry) => entry.id === 'delete').disabled).toBe(false);
+  });
+
+  it('单元格插入/删除子菜单提供四个方向', () => {
+    expect(labels(buildContextMenu('insert-cell'))).toEqual([
+      '右侧插入单元格',
+      '下方插入单元格',
+      '插入整行',
+      '插入整列',
+    ]);
+    expect(labels(buildContextMenu('delete-cell'))).toEqual([
+      '左侧删除单元格',
+      '上方删除单元格',
+      '删除整行',
+      '删除整列',
+    ]);
   });
 
   it('列头菜单顺序固定', () => {

@@ -56,7 +56,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { columnIndexToLabel, toA1 } from '@/spreadsheet/core/coordinates.js';
-import { formatCellText, isSafeNumericInput } from '@/spreadsheet/core/format.js';
+import { formatCellText, isSafeNumericInput, parseNumericValue } from '@/spreadsheet/core/format.js';
 import {
   createAllSelection,
   createColumnSelection,
@@ -96,6 +96,13 @@ import {
   createMoveRangeCommand,
   createPasteRangeCommand,
 } from '@/spreadsheet/commands/rangeCommand.js';
+import {
+  createCellShiftCommand,
+  createDeleteColumnsCommand,
+  createDeleteRowsCommand,
+  createInsertColumnsCommand,
+  createInsertRowsCommand,
+} from '@/spreadsheet/commands/structureCommand.js';
 import { buildContextMenu } from '@/spreadsheet/interaction/contextMenu.js';
 import GridContextMenu from '@/components/grid/GridContextMenu.vue';
 import GridDimensionDialog from '@/components/grid/GridDimensionDialog.vue';
@@ -120,7 +127,7 @@ const props = defineProps({
   columnCount: { type: Number, default: 16384 },
 });
 
-const emit = defineEmits(['active-change', 'active-style-change', 'history-change']);
+const emit = defineEmits(['active-change', 'active-style-change', 'history-change', 'stats-change']);
 
 const layout = createGridLayout({
   rowCount: props.rowCount,
@@ -152,7 +159,7 @@ const commands = createCommandManager({
     mutationVersion += 1;
     const layoutCommand =
       result?.layoutChanged ||
-      /^(HIDE_|SHOW_|RESIZE_)/.test(result?.undone ?? '');
+      /^(HIDE_|SHOW_|RESIZE_|INSERT_|DELETE_)/.test(result?.undone ?? '');
     if (layoutCommand) {
       afterLayoutChange();
     }
@@ -166,6 +173,7 @@ const commands = createCommandManager({
     emitActiveStyle();
     emitActiveInfo();
     emitHistory();
+    scheduleStats();
   },
 });
 const renderer = createGridRenderer();
@@ -250,6 +258,55 @@ function emitActiveInfo() {
 function emitHistory() {
   emit('history-change', { canUndo: commands.canUndo, canRedo: commands.canRedo });
 }
+
+function computeSelectionStats() {
+  const range = selectionRange(selection.value, layout);
+  const rows = range.endRow - range.startRow + 1;
+  const columns = range.endCol - range.startCol + 1;
+  let count = 0;
+  let numericCount = 0;
+  let sum = 0;
+  let min = Infinity;
+  let max = -Infinity;
+
+  for (const { cell } of cellStore.entriesInRange(range)) {
+    if (cell.rawInput === '') {
+      continue;
+    }
+    count += 1;
+    const value = parseNumericValue(cell.rawInput);
+    if (value === null) {
+      continue;
+    }
+    numericCount += 1;
+    sum += value;
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
+
+  return {
+    rows,
+    columns,
+    single: rows === 1 && columns === 1,
+    count,
+    numericCount,
+    sum: numericCount > 0 ? sum : null,
+    average: numericCount > 0 ? sum / numericCount : null,
+    min: numericCount > 0 ? min : null,
+    max: numericCount > 0 ? max : null,
+  };
+}
+
+function scheduleStats() {
+  emit('stats-change', computeSelectionStats());
+}
+
+watch(
+  selection,
+  () => {
+    scheduleStats();
+  },
+);
 
 watch(
   selection,
@@ -1071,8 +1128,111 @@ function handleDimensionConfirm(size) {
   dimensionDialog.value = { ...dialog, open: false };
 }
 
+function executeStructure(command, nextSelection) {
+  try {
+    commands.execute(command, commandContext);
+    if (nextSelection) {
+      selection.value = nextSelection;
+    }
+    scheduleDraw();
+  } catch (error) {
+    showNotice(error instanceof RangeError ? error.message : '结构操作失败');
+  }
+}
+
+function insertRowsAt(startRow, count) {
+  const endRow = Math.min(layout.rowCount - 1, startRow + count - 1);
+  executeStructure(
+    createInsertRowsCommand({ start: startRow, count, rowLimit: layout.rowCount }),
+    endRow >= startRow
+      ? { mode: 'rows', anchorRow: startRow, focusRow: endRow }
+      : createRowSelection(Math.max(0, startRow - 1)),
+  );
+}
+
+function deleteRowsAt(startRow, count) {
+  executeStructure(
+    createDeleteRowsCommand({ start: startRow, count, rowLimit: layout.rowCount }),
+    createRowSelection(Math.min(startRow, layout.rowCount - 1)),
+  );
+}
+
+function insertColumnsAt(startCol, count) {
+  const endCol = Math.min(layout.columnCount - 1, startCol + count - 1);
+  executeStructure(
+    createInsertColumnsCommand({ start: startCol, count, columnLimit: layout.columnCount }),
+    endCol >= startCol
+      ? { mode: 'columns', anchorCol: startCol, focusCol: endCol }
+      : createColumnSelection(Math.max(0, startCol - 1)),
+  );
+}
+
+function deleteColumnsAt(startCol, count) {
+  executeStructure(
+    createDeleteColumnsCommand({ start: startCol, count, columnLimit: layout.columnCount }),
+    createColumnSelection(Math.min(startCol, layout.columnCount - 1)),
+  );
+}
+
+function insertSelectedRows() {
+  const range = selectionRange(selection.value, layout);
+  insertRowsAt(range.startRow, range.endRow - range.startRow + 1);
+}
+
+function deleteSelectedRows() {
+  const range = selectionRange(selection.value, layout);
+  deleteRowsAt(range.startRow, range.endRow - range.startRow + 1);
+}
+
+function insertSelectedColumns() {
+  const range = selectionRange(selection.value, layout);
+  insertColumnsAt(range.startCol, range.endCol - range.startCol + 1);
+}
+
+function deleteSelectedColumns() {
+  const range = selectionRange(selection.value, layout);
+  deleteColumnsAt(range.startCol, range.endCol - range.startCol + 1);
+}
+
+function shiftSelectedCells(direction, mode) {
+  const range = selectionRange(selection.value, layout);
+  const rowCount = range.endRow - range.startRow + 1;
+  const columnCount = range.endCol - range.startCol + 1;
+  const command = createCellShiftCommand({
+    range,
+    direction,
+    mode,
+    rowLimit: layout.rowCount,
+    columnLimit: layout.columnCount,
+  });
+
+  let nextSelection;
+  if (mode === 'delete') {
+    nextSelection = createSelection({ row: range.startRow, col: range.startCol });
+  } else if (direction === 'right') {
+    nextSelection = {
+      mode: 'cells',
+      anchor: { row: range.startRow, col: range.startCol },
+      focus: { row: range.endRow, col: range.startCol + columnCount - 1 },
+    };
+  } else {
+    nextSelection = {
+      mode: 'cells',
+      anchor: { row: range.startRow, col: range.startCol },
+      focus: { row: range.startRow + rowCount - 1, col: range.endCol },
+    };
+  }
+  executeStructure(command, nextSelection);
+}
+
 function handleContextMenuSelect(id) {
+  const x = contextMenu.value.x;
+  const y = contextMenu.value.y;
   closeContextMenu();
+  if (id === 'insert' || id === 'delete') {
+    openContextMenu(id === 'insert' ? 'insert-cell' : 'delete-cell', x, y);
+    return;
+  }
   switch (id) {
     case 'cut':
       cutSelection();
@@ -1099,6 +1259,42 @@ function handleContextMenuSelect(id) {
       break;
     case 'resize-column':
       openDimensionDialog('column');
+      break;
+    case 'insert-row':
+      insertSelectedRows();
+      break;
+    case 'delete-row':
+      deleteSelectedRows();
+      break;
+    case 'insert-column':
+      insertSelectedColumns();
+      break;
+    case 'delete-column':
+      deleteSelectedColumns();
+      break;
+    case 'insert-right':
+      shiftSelectedCells('right', 'insert');
+      break;
+    case 'insert-down':
+      shiftSelectedCells('down', 'insert');
+      break;
+    case 'insert-rows':
+      insertSelectedRows();
+      break;
+    case 'insert-columns':
+      insertSelectedColumns();
+      break;
+    case 'delete-left':
+      shiftSelectedCells('left', 'delete');
+      break;
+    case 'delete-up':
+      shiftSelectedCells('up', 'delete');
+      break;
+    case 'delete-rows':
+      deleteSelectedRows();
+      break;
+    case 'delete-columns':
+      deleteSelectedColumns();
       break;
     default:
       break;
@@ -1688,6 +1884,18 @@ function focusGrid() {
   focusScroller();
 }
 
+function refreshActiveState() {
+  handleResize();
+  emitActiveInfo();
+  emitActiveStyle();
+  emitHistory();
+  scheduleStats();
+}
+
+function cancelCut() {
+  degradeCut();
+}
+
 defineExpose({
   applyStyle,
   applyBorder,
@@ -1698,6 +1906,8 @@ defineExpose({
   moveActive,
   selectAddress,
   focusGrid,
+  refreshActiveState,
+  cancelCut,
   undo,
   redo,
   hideSelectedRows,
@@ -1831,6 +2041,7 @@ onMounted(() => {
   handleResize();
   emitActiveInfo();
   emitHistory();
+  scheduleStats();
   window.addEventListener('blur', handleWindowBlur);
   document.addEventListener('visibilitychange', handleVisibilityChange);
 });

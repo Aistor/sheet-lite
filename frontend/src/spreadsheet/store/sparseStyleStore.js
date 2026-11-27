@@ -154,6 +154,32 @@ export class SparseStyleStore {
   }
 
   /**
+   * 导出完整样式快照，用于结构操作撤销。
+   *
+   * @returns {{ cellStyles: Map, rowStyles: Map, columnStyles: Map, sheetStyle: object | null }} 快照
+   */
+  snapshot() {
+    return {
+      cellStyles: new Map(this.cellStyles),
+      rowStyles: new Map(this.rowStyles),
+      columnStyles: new Map(this.columnStyles),
+      sheetStyle: this.sheetStyle ? { ...this.sheetStyle } : null,
+    };
+  }
+
+  /**
+   * 从快照恢复全部样式层。
+   *
+   * @param {{ cellStyles: Map, rowStyles: Map, columnStyles: Map, sheetStyle: object | null }} snapshot 快照
+   */
+  restore(snapshot) {
+    this.cellStyles = new Map(snapshot.cellStyles);
+    this.rowStyles = new Map(snapshot.rowStyles);
+    this.columnStyles = new Map(snapshot.columnStyles);
+    this.sheetStyle = snapshot.sheetStyle ? { ...snapshot.sheetStyle } : null;
+  }
+
+  /**
    * 样式记录总数（单元格 + 行 + 列 + 全表层）。
    *
    * @returns {number} 数量

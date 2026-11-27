@@ -277,6 +277,46 @@ export function createGridLayout({
     },
 
     /**
+     * 在指定行前插入行，尺寸与隐藏状态随索引迁移。
+     *
+     * @param {number} start 插入位置
+     * @param {number} count 数量
+     */
+    insertRows(start, count) {
+      rows.insert(start, count);
+    },
+
+    /**
+     * 删除行区间，后续尺寸与隐藏状态前移。
+     *
+     * @param {number} start 删除起点
+     * @param {number} count 数量
+     */
+    deleteRows(start, count) {
+      rows.delete(start, count);
+    },
+
+    /**
+     * 在指定列前插入列。
+     *
+     * @param {number} start 插入位置
+     * @param {number} count 数量
+     */
+    insertColumns(start, count) {
+      columns.insert(start, count);
+    },
+
+    /**
+     * 删除列区间。
+     *
+     * @param {number} start 删除起点
+     * @param {number} count 数量
+     */
+    deleteColumns(start, count) {
+      columns.delete(start, count);
+    },
+
+    /**
      * 恢复行高默认值并取消隐藏。
      *
      * @param {number} row 行索引

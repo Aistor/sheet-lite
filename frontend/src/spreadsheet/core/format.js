@@ -46,15 +46,24 @@ function formatDate(raw) {
   return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
 }
 
-export function isSafeNumericInput(raw) {
+export function parseNumericValue(raw) {
   const text = String(raw ?? '').trim();
   if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) {
-    return false;
+    return null;
   }
   const value = Number(text);
   if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+    return null;
+  }
+  return value;
+}
+
+export function isSafeNumericInput(raw) {
+  const value = parseNumericValue(raw);
+  if (value === null) {
     return false;
   }
+  const text = String(raw ?? '').trim();
   const digits = text
     .replace(/^[+-]/, '')
     .replace(/[eE].*$/, '')

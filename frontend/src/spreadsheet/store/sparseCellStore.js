@@ -95,6 +95,22 @@ export class SparseCellStore {
   }
 
   /**
+   * 遍历全部非空单元格。
+   *
+   * @returns {Iterable<{ row: number, col: number, cell: object }>} 单元格迭代器
+   */
+  *entries() {
+    for (const [key, cell] of this.cells) {
+      const separator = key.indexOf(':');
+      yield {
+        row: Number(key.slice(0, separator)),
+        col: Number(key.slice(separator + 1)),
+        cell,
+      };
+    }
+  }
+
+  /**
    * 遍历区域内的非空单元格（含边界）。
    *
    * @param {{ startRow: number, startCol: number, endRow: number, endCol: number }} range 区域
